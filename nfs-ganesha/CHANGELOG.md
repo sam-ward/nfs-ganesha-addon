@@ -3,7 +3,10 @@
 ## [Unreleased]
 
 ### Fixes
- - **Drives mounted inside a shared folder are shared.** A USB drive or other filesystem mounted inside a shared folder (for example under `/media`) showed up as an empty folder when other folders were also shared, and files written to it ended up hidden under the drive, invisible from Home Assistant. The app now gives each such drive its own export when it starts, and clients reach it through the folder as before. Restart the app after connecting a drive. exFAT drives, network storage and other filesystems that can't be shared over NFS are left out, with the reason in the log, and clients see a read-only folder in their place with a file that explains why. If you only shared the folder holding the drive (where it already worked), remount it on your clients after updating. Thanks to pagin on the Home Assistant Community forum for reporting it.
+ - **Drives mounted inside a shared folder are shared.** A USB drive or other filesystem mounted inside a shared folder (for example under `/media`) showed up as an empty folder when other folders were also shared, and files written to it ended up hidden under the drive, invisible from Home Assistant. The app now gives each such drive its own export when it starts, and clients reach it through the folder as before. Restart the app after connecting a drive. FAT32 and NTFS drives work too (NFS-Ganesha failed every request on them with "Unknown error 524", as they have no ACL support). exFAT drives, network storage and other filesystems that can't be shared over NFS are left out, with the reason in the log, and clients see a read-only folder in their place with a file that explains why. If you only shared the folder holding the drive (where it already worked), remount it on your clients after updating. Thanks to pagin on the Home Assistant Community forum for reporting it.
+
+### Under the hood
+ - nfs-ganesha now also carries one fix of our own, not (yet) from upstream: on a filesystem without ACL support, such as FAT32 or NTFS, it reports files without an ACL instead of failing the request. The other patches are still upstream commits.
 
 ## [2.0.2] - 2026-12-29
 

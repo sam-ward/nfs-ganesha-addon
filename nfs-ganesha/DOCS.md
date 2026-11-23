@@ -138,7 +138,7 @@ Some filesystems can't be shared over NFS:
 
 The app leaves them out and says why in the log (`[WARN] /media/<drive> is not being shared: ...`). On clients, the folder is read-only and holds one file, `THIS FOLDER CAN'T BE SHARED OVER NFS.txt`, that says why, so writes fail with "Read-only file system" instead of going somewhere Home Assistant can't see. In the first shared folder of your selection that is on Home Assistant's data partition (for example `media` if it's the only one), clients get an error instead ("Invalid argument" or "Invalid cross-device link").
 
-FAT32 and NTFS drives are shared, but clients currently get "Unknown error 524" when they open them.
+ext4, FAT32 and NTFS drives can all be shared. FAT32 has no Unix owners or permissions, so on a FAT32 drive, changing a file's mode from a client has no effect, and changing its owner fails with "Operation not permitted".
 
 ### Option: `log_level`
 

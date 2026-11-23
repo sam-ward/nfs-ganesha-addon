@@ -767,6 +767,10 @@ check_drive() {
     check_drive ext4
 }
 
+@test "a FAT32 drive mounted inside a shared folder is served (no ACL support, addon-vfs-acl-enotsup)" {
+    check_drive vfat
+}
+
 # Checks /media/$1 on the current mount is the read-only placeholder: its file
 # says why, and writes fail visibly instead of landing under the mount.
 assert_placeholder() {

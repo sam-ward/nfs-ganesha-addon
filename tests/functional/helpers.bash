@@ -129,12 +129,13 @@ DRIVE_VOLUME=nfs-ganesha-functional-drive
 host_dev() {
     docker run --rm --privileged -v /dev:/dev -v "$WORK:$WORK" nfs-ganesha-addon-toolbox "$@"
 }
-make_drive() {  # [ext4]
+make_drive() {  # [ext4|vfat]
     local dev fs=${1:-ext4}
     remove_drive
     truncate -s 64M "$WORK/drive.img"
     case $fs in
         ext4) mkfs.ext4 -q -F "$WORK/drive.img" ;;
+        vfat) mkfs.vfat "$WORK/drive.img" > /dev/null ;;
     esac
     dev=$(host_dev losetup -f --show "$WORK/drive.img")
     # Remembered for remove_drive and make clean (the kernel names the backing
