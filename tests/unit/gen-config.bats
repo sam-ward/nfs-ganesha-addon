@@ -13,7 +13,9 @@ setup() {
     mkdir -p "$ROOT"/{homeassistant,ssl,local_apps,app_configs,backup,share,media}
 }
 
-gen() { bash "$GEN" "$BATS_TEST_DIRNAME/fixtures/$1.json" "$ROOT"; }
+# MOUNTS: the mount table gen-config.sh reads (default: none, so the tests don't
+# depend on the machine's own mounts).
+gen() { bash "$GEN" "$BATS_TEST_DIRNAME/fixtures/$1.json" "$ROOT" "" "${MOUNTS:-/dev/null}"; }
 
 @test "golden: output matches the reviewed snapshot for every fixture" {
     for f in "$BATS_TEST_DIRNAME"/fixtures/*.json; do
@@ -88,7 +90,7 @@ gen() { bash "$GEN" "$BATS_TEST_DIRNAME/fixtures/$1.json" "$ROOT"; }
 gen_json() {
     printf '%s' "$1" > "$BATS_TEST_TMPDIR/options.json"
     bash "$GEN" "$BATS_TEST_TMPDIR/options.json" "$ROOT" \
-        ${2:+"$BATS_TEST_DIRNAME/fixtures/network/$2.json"}
+        "${2:+$BATS_TEST_DIRNAME/fixtures/network/$2.json}" "${MOUNTS:-/dev/null}"
 }
 
 @test "log_level WARN keeps INIT at MAJ, where Ganesha logs crash backtraces" {
@@ -436,4 +438,150 @@ exports() { awk -F'"' '/^    Path = /{p=$2} /^    Pseudo = /{print p " -> " $2}'
     # ({arch}-addon-<slug>, as the official apps and on-device builds name them).
     run python3 -c 'import sys, yaml; c = yaml.safe_load(open(sys.argv[1])); print(c["image"], c["slug"])' "$CONFIG_YAML"
     assert_output "ghcr.io/sam-ward/{arch}-addon-nfs_ganesha nfs_ganesha"
+}
+
+# --- Filesystems mounted inside a shared folder (USB drives, network storage) ---
+# fixtures/mounts/haos.txt is /proc/self/mounts as an app container on HA OS
+# might see it: every HA folder on the data partition (/dev/vda8), plus drives
+# and network storage mounted inside them.
+NESTED='{"authorized_ips":["192.168.1.0/24"],"export_folders":["config","share","media"]}'
+
+# Prints the EXPORT block whose Pseudo is $1, from $output.
+export_for() {
+    awk -v p="    Pseudo = \"$1\";" '
+        /^EXPORT$/ { b = ""; on = 1 }
+        on { b = b $0 "\n" }
+        $0 == p { hit = 1 }
+        on && /^}$/ { if (hit) { printf "%s", b; exit } on = 0 }' <<< "$output"
+}
+
+@test "nested mounts: a drive inside a shared folder gets its own export" {
+    MOUNTS="$BATS_TEST_DIRNAME/fixtures/mounts/haos.txt" run --separate-stderr gen_json "$NESTED"
+    assert_success
+    block=$(export_for /media/MUSIC)
+    [ -n "$block" ] || fail "no export for /media/MUSIC"
+    [[ "$block" == *'Path = "/media/MUSIC";'* ]]
+    # Same access rules as every other export: denied by default, RW for the clients.
+    [[ "$block" == *$'\n    Access_Type = None;\n'* ]]
+    [[ "$block" == *$'\n        Clients = 192.168.1.0/24;\n'* ]]
+    [[ "$block" == *$'\n        Access_Type = RW;\n'* ]]
+    [[ "$stderr" == *"[NFS] Exporting: /media/MUSIC (ntfs3 filesystem mounted inside /media)"* ]]
+}
+
+@test "nested mounts: a drive inside a drive, a name with a space, and the config folder" {
+    MOUNTS="$BATS_TEST_DIRNAME/fixtures/mounts/haos.txt" run --separate-stderr gen_json "$NESTED"
+    assert_success
+    [[ "$(export_for /media/MUSIC/inner)" == *'Path = "/media/MUSIC/inner";'* ]]
+    [[ "$(export_for '/media/My Drive')" == *'Path = "/media/My Drive";'* ]]
+    # /homeassistant is shared as /config.
+    [[ "$(export_for /config/www/cams)" == *'Path = "/homeassistant/www/cams";'* ]]
+}
+
+@test "nested mounts: filesystems NFS can't serve aren't exported, with the reason in the log" {
+    MOUNTS="$BATS_TEST_DIRNAME/fixtures/mounts/haos.txt" run --separate-stderr gen_json "$NESTED"
+    assert_success
+    for p in /media/camera /media/nas /share/films /media/windows /share/scratch; do
+        export_for "$p" | grep -q '^    Path = "/data/nfs-placeholders/' || fail "$p has no placeholder"
+        [[ "$(export_for "$p")" != *"Path = \"/media/"* && "$(export_for "$p")" != *"Path = \"/share/"* ]] \
+            || fail "$p itself was exported"
+    done
+    [[ "$stderr" == *"[WARN] /media/camera is not being shared: it's an exFAT drive"* ]]
+    [[ "$stderr" == *"[WARN] /media/nas is not being shared: it's network storage (cifs)"* ]]
+    [[ "$stderr" == *"[WARN] /share/films is not being shared: it's network storage (nfs4)"* ]]
+    [[ "$stderr" == *"[WARN] /media/windows is not being shared: it's a FUSE filesystem (fuseblk)"* ]]
+    [[ "$stderr" == *"[WARN] /share/scratch is not being shared: it's a memory filesystem (tmpfs)"* ]]
+}
+
+@test "nested mounts: in a later folder on the same filesystem, clients get a read-only placeholder" {
+    # config (/homeassistant) comes first on /dev/vda8, so share and media are
+    # later folders there: what's under a mount Ganesha can't serve would show.
+    MOUNTS="$BATS_TEST_DIRNAME/fixtures/mounts/haos.txt" run --separate-stderr gen_json "$NESTED"
+    assert_success
+    block=$(export_for /media/camera)
+    id=$(sed -n 's/^    Export_Id = \([0-9]*\);$/\1/p' <<< "$block")
+    [[ "$block" == *"Path = \"/data/nfs-placeholders/$id\";"* ]]
+    # Read-only for the same clients, and denied to everyone else.
+    [[ "$block" == *$'\n    Access_Type = None;\n'* ]]
+    [[ "$block" == *$'\n        Clients = 192.168.1.0/24;\n'* ]]
+    [[ "$block" == *$'\n        Access_Type = RO;\n'* ]]
+    run cat "$ROOT/data/nfs-placeholders/$id/THIS FOLDER CAN'T BE SHARED OVER NFS.txt"
+    assert_line --index 0 "/media/camera can't be shared over NFS: it's an exFAT drive, and Linux can't share exFAT over NFS."
+    [[ "$stderr" == *"[NFS] Clients see a read-only folder at /media/camera that says so."* ]]
+}
+
+@test "nested mounts: no placeholder in the first folder on a filesystem" {
+    # There Ganesha reaches the mount itself, so clients get an error, and a
+    # placeholder over network storage would stop Ganesha at startup.
+    MOUNTS="$BATS_TEST_DIRNAME/fixtures/mounts/haos.txt" run --separate-stderr gen_json \
+        '{"authorized_ips":["192.168.1.0/24"],"export_folders":["media","share"]}'
+    assert_success
+    for p in /media/camera /media/nas /media/windows; do
+        [ -z "$(export_for "$p")" ] || fail "$p has an export"
+    done
+    [[ "$stderr" == *"[WARN] /media/nas is not being shared"* ]]
+    # share comes after media on the same filesystem, so it gets them.
+    export_for /share/films | grep -q '^        Access_Type = RO;$'
+    export_for /share/scratch | grep -q '^        Access_Type = RO;$'
+    # Only media: no placeholders at all.
+    MOUNTS="$BATS_TEST_DIRNAME/fixtures/mounts/haos.txt" run --separate-stderr gen_json \
+        '{"authorized_ips":["192.168.1.0/24"],"export_folders":["media"]}'
+    refute_output --partial 'nfs-placeholders'
+}
+
+@test "nested mounts: placeholders from an earlier start are removed" {
+    mkdir -p "$ROOT/data/nfs-placeholders/12345"
+    echo old > "$ROOT/data/nfs-placeholders/12345/old.txt"
+    MOUNTS="$BATS_TEST_DIRNAME/fixtures/mounts/haos.txt" run --separate-stderr gen_json \
+        '{"authorized_ips":["192.168.1.0/24"],"export_folders":["media"]}'
+    assert_success
+    [ ! -e "$ROOT/data/nfs-placeholders/12345" ]
+}
+
+@test "nested mounts: a placeholder that can't be created is skipped with a warning" {
+    mkdir -p "$ROOT/data"
+    touch "$ROOT/data/nfs-placeholders"   # a file where the directory should be
+    MOUNTS="$BATS_TEST_DIRNAME/fixtures/mounts/haos.txt" run --separate-stderr gen_json "$NESTED"
+    assert_success
+    [[ "$stderr" == *"[WARN] Couldn't create the placeholder for /media/camera"* ]]
+    [ -z "$(export_for /media/camera)" ]
+}
+
+@test "nested mounts: same-filesystem binds, look-alike paths and unshared folders are left alone" {
+    MOUNTS="$BATS_TEST_DIRNAME/fixtures/mounts/haos.txt" run --separate-stderr gen_json "$NESTED"
+    assert_success
+    # A bind of the data partition is just a directory of the /media export.
+    [ -z "$(export_for /media/bound)" ]
+    refute_output --partial '/mediaextra'
+    # backup isn't shared here, so neither is a drive inside it.
+    refute_output --partial '/backup/usb'
+    [[ "$stderr" != *"/media/bound"* && "$stderr" != *"/backup/usb"* ]]
+}
+
+@test "nested mounts: a path Ganesha's config can't hold safely is skipped" {
+    MOUNTS="$BATS_TEST_DIRNAME/fixtures/mounts/haos.txt" run --separate-stderr gen_json "$NESTED"
+    assert_success
+    refute_output --partial 'odd'
+    [[ "$stderr" == *"[WARN] A filesystem mounted at /media/odd"*"is not being shared: its path contains a character"* ]]
+}
+
+@test "nested mounts: export ids are fixed by the path, unique, and clear of the folders' ids" {
+    ids() { sed -n 's/^    Export_Id = \([0-9]*\);$/\1/p' <<< "$output"; }
+    id_of() { export_for "$1" | sed -n 's/^    Export_Id = \([0-9]*\);$/\1/p'; }
+    MOUNTS="$BATS_TEST_DIRNAME/fixtures/mounts/haos.txt" run --separate-stderr gen_json "$NESTED"
+    music=$(id_of /media/MUSIC)
+    (( music >= 100 && music <= 65535 )) || fail "id $music out of range"
+    assert_equal "$(ids | sort | uniq -d)" ""
+    # Removing the other drives doesn't change /media/MUSIC's id.
+    grep -v -E ' /media/(MUSIC/inner|My|camera)' "$BATS_TEST_DIRNAME/fixtures/mounts/haos.txt" > "$BATS_TEST_TMPDIR/fewer.txt"
+    MOUNTS="$BATS_TEST_TMPDIR/fewer.txt" run --separate-stderr gen_json "$NESTED"
+    assert_equal "$(id_of /media/MUSIC)" "$music"
+}
+
+@test "nested mounts: none found, or the mount table unreadable, adds no exports" {
+    run --separate-stderr gen_json "$NESTED"
+    assert_success
+    assert_equal "$(grep -c '^EXPORT$' <<< "$output")" 3
+    MOUNTS="$BATS_TEST_TMPDIR/missing" run --separate-stderr gen_json "$NESTED"
+    assert_success
+    assert_equal "$(grep -c '^EXPORT$' <<< "$output")" 3
 }

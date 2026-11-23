@@ -17,7 +17,7 @@ setup_file() {
     start_addon "$AUTHORISED"
 }
 
-teardown_file() { stop_addon; rm -rf "$REPO_ROOT/.test-work"; }
+teardown_file() { stop_addon; remove_drive; remove_nfs_storage; rm -rf "$REPO_ROOT/.test-work"; }
 
 teardown() { unmount_export; }
 
@@ -725,21 +725,115 @@ PY
     rm -rf "$MNT/perm"
 }
 
-@test "a filesystem mounted inside a shared folder neither hangs nor crashes" {
-    # HA's network storage mounts shares under /media and /share.
+# As on HA OS: config and media are on one filesystem (here both under WORK),
+# and a separate one of type $1 (an image on a loop device, mounted by the
+# Docker daemon as a volume) is mounted inside media, like a USB drive. It must
+# be served as itself, not as the directory under it.
+check_drive() {
+    stop_addon
+    make_drive "$1"
+    mkdir -p "$WORK/media/drive"
+    echo "hidden under the mount" > "$WORK/media/drive/under.txt"
+    echo "on the drive" > "$WORK/drive-seed.txt"
+    MEDIA_MOUNT="-v $WORK/media:/media -v $DRIVE_VOLUME:/media/drive" start_addon "$AUTHORISED"
+    docker cp "$WORK/drive-seed.txt" "$NAME:/media/drive/seed.txt"
+    run docker logs "$NAME"
+    assert_output --partial "[NFS] Exporting: /media/drive ($1 filesystem mounted inside /media)"
+    mount_export /media
+    run cat "$MNT/drive/seed.txt"; assert_output "on the drive"
+    [ ! -e "$MNT/drive/under.txt" ] || fail "the client sees the directory under the mount"
+    echo "from the client" > "$MNT/drive/written.txt"
+    mv "$MNT/drive/written.txt" "$MNT/drive/renamed.txt"
+    mkdir "$MNT/drive/sub"; rmdir "$MNT/drive/sub"
+    run timeout 30 find "$MNT" -name seed.txt; assert_success; assert_output "$MNT/drive/seed.txt"
+    run chmod 600 "$MNT/drive/renamed.txt"
+    echo "INFO: $1: chmod over NFS gave status $status ($output), mode now $(stat -c %a "$MNT/drive/renamed.txt")" >&3
+    run chown 1000:1000 "$MNT/drive/renamed.txt"
+    echo "INFO: $1: chown over NFS gave status $status ($output), owner now $(stat -c %u:%g "$MNT/drive/renamed.txt")" >&3
+    unmount_export
+    # The write landed on the drive, not in the directory hidden under it.
+    # (Read from another container: docker exec runs under the app's profile.)
+    run docker run --rm -v "$DRIVE_VOLUME:/drive" nfs-ganesha-addon-toolbox cat /drive/renamed.txt
+    assert_output "from the client"
+    [ ! -e "$WORK/media/drive/renamed.txt" ] || fail "the write landed under the mount"
+    stop_addon
+    remove_drive
+    rm -f "$WORK/media/drive/under.txt" "$WORK/drive-seed.txt"
+    rmdir "$WORK/media/drive"
+    start_addon "$AUTHORISED"
+}
+
+@test "an ext4 drive mounted inside a shared folder is served, not the directory under it" {
+    check_drive ext4
+}
+
+# Checks /media/$1 on the current mount is the read-only placeholder: its file
+# says why, and writes fail visibly instead of landing under the mount.
+assert_placeholder() {
+    run timeout 20 cat "$MNT/$1/THIS FOLDER CAN'T BE SHARED OVER NFS.txt"
+    assert_success
+    assert_line --index 0 --partial "/media/$1 can't be shared over NFS: $2"
+    run timeout 20 sh -c "echo x > '$MNT/$1/new.txt'"
+    assert_failure; assert_output --partial "Read-only file system"
+    run timeout 20 mkdir "$MNT/$1/newdir"
+    assert_failure; assert_output --partial "Read-only file system"
+}
+
+@test "a filesystem NFS can't share, in a later folder on the same filesystem, shows a read-only placeholder" {
+    # tmpfs stands in for exFAT; network storage has its own tests below.
+    # config comes first on WORK's filesystem, so media is a later folder.
     stop_addon
     mkdir -p "$WORK/media/sub"
     MEDIA_MOUNT="-v $WORK/media:/media --tmpfs /media/sub" start_addon "$AUTHORISED"
+    run docker logs "$NAME"
+    assert_output --partial "[WARN] /media/sub is not being shared: it's a memory filesystem (tmpfs)"
+    assert_output --partial "[NFS] Clients see a read-only folder at /media/sub that says so."
+    refute_output --partial "NOT being shared"
     mount_export /media
-    run timeout 20 ls "$MNT/sub"
-    [ "$status" -ne 124 ] || fail "listing the nested mount hung"
-    echo "INFO: listing /media/sub over NFS gave status $status: $output" >&3
-    run timeout 20 sh -c "echo nested > '$MNT/sub/f' && cat '$MNT/sub/f'"
-    [ "$status" -ne 124 ] || fail "writing into the nested mount hung"
-    echo "INFO: writing into /media/sub over NFS gave status $status: $output" >&3
+    assert_placeholder sub "it's a memory filesystem (tmpfs)"
+    # The rest of /media is still writable.
+    echo ok > "$MNT/still-writable.txt"; rm "$MNT/still-writable.txt"
     unmount_export
     run docker inspect -f '{{.State.Running}}' "$NAME"; assert_output true
     stop_addon
+    rmdir "$WORK/media/sub"
+    start_addon "$AUTHORISED"
+}
+
+@test "network storage in a later folder shows a read-only placeholder; in the first, an error" {
+    # NFS network storage from a second copy of the app, mounted by the Docker
+    # daemon at /media/nas. In the first folder on a filesystem a placeholder
+    # over network storage stops Ganesha at startup, so there's none there,
+    # and clients get an error from the mount itself.
+    stop_addon
+    make_nfs_storage
+    mkdir -p "$WORK/media/nas"
+    echo "hidden under the mount" > "$WORK/media/nas/under.txt"
+    for order in later first; do
+        if [ $order = later ]; then folders='"config","media"'; else folders='"media","config"'; fi
+        MEDIA_MOUNT="-v $WORK/media:/media -v $NFS_VOLUME:/media/nas" \
+            start_addon "{\"authorized_ips\":[\"127.0.0.1\"],\"export_folders\":[$folders]}"
+        run docker logs "$NAME"
+        assert_output --partial "[WARN] /media/nas is not being shared: it's network storage (nfs4)"
+        mount_export /media
+        if [ $order = later ]; then
+            assert_placeholder nas "it's network storage (nfs4)"
+        else
+            refute_output --partial "read-only folder at /media/nas"
+            run timeout 20 ls "$MNT/nas"
+            assert_failure
+            run timeout 20 sh -c "echo x > '$MNT/nas/new.txt'"
+            assert_failure
+        fi
+        unmount_export
+        run docker inspect -f '{{.State.Running}}' "$NAME"; assert_output true
+        stop_addon
+    done
+    # Nothing landed under the mount, nor on the storage.
+    run ls "$WORK/media/nas"; assert_output under.txt
+    run ls "$WORK/nfs-src/media"; assert_output on-the-nas.txt
+    remove_nfs_storage
+    rm "$WORK/media/nas/under.txt"; rmdir "$WORK/media/nas"
     start_addon "$AUTHORISED"
 }
 

@@ -8,11 +8,13 @@ FROM debian:trixie-20261218-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a
 # python3 comes with yamllint and is used to hold port 2049 in one test.
 # apparmor: apparmor_parser loads the add-on's custom profile for the tests.
 # iproute2: gen-config.sh validates IPv6 entries with ip.
+# e2fsprogs: an ext4 image for the drive-inside-a-shared-folder test.
 RUN apt-get update && apt-get install -y --no-install-recommends \
         apparmor \
         bats \
         bats-assert \
         bats-support \
+        e2fsprogs \
         iproute2 \
         jq \
         make \

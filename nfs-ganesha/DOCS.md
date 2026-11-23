@@ -127,6 +127,19 @@ export_folders:
   - media
 ```
 
+#### Drives and network storage inside a shared folder
+
+A drive mounted inside a shared folder, for example a USB drive mounted under `/media`, is shared along with the folder: clients see it at the same path (`/media/<drive>`) through their `/media` mount. The app looks for these drives when it starts, so **restart the app after connecting a drive**. The log lists each one it shares (`[NFS] Exporting: /media/<drive> (ext4 filesystem mounted inside /media)`).
+
+Some filesystems can't be shared over NFS:
+- **exFAT drives.** Linux can't share exFAT over NFS. Reformat the drive as ext4 to share it.
+- **Network storage** (Settings → System → Storage, or any other NFS or SMB/CIFS mount). It can't be shared again over NFS; connect your clients to the storage's own server instead.
+- **FUSE filesystems** and memory filesystems (tmpfs).
+
+The app leaves them out and says why in the log (`[WARN] /media/<drive> is not being shared: ...`). On clients, the folder is read-only and holds one file, `THIS FOLDER CAN'T BE SHARED OVER NFS.txt`, that says why, so writes fail with "Read-only file system" instead of going somewhere Home Assistant can't see. In the first shared folder of your selection that is on Home Assistant's data partition (for example `media` if it's the only one), clients get an error instead ("Invalid argument" or "Invalid cross-device link").
+
+FAT32 and NTFS drives are shared, but clients currently get "Unknown error 524" when they open them.
+
 ### Option: `log_level`
 
 **Required:** No  

@@ -44,6 +44,10 @@ test: lint unit functional
 # Functional tests run as root; remove anything an interrupted run left behind.
 clean: toolbox
 	-docker rm -f nfs-ganesha-functional > /dev/null 2>&1
+	-docker rm -f nfs-ganesha-functional-src > /dev/null 2>&1
+	-docker volume rm nfs-ganesha-functional-drive nfs-ganesha-functional-nfs > /dev/null 2>&1
+	-[ ! -f .test-work/drive.dev ] || docker run --rm --privileged -v /dev:/dev $(TOOLBOX) \
+		losetup -d "$$(cat .test-work/drive.dev)"
 	$(RUN_PRIV) rm -rf .test-work .test-logs
 	-$(RUN_PRIV) sh -c '[ -d /sys/kernel/security/apparmor ] || mount -t securityfs securityfs /sys/kernel/security; \
 		printf nfs_ganesha_test > /sys/kernel/security/apparmor/.remove' 2>/dev/null

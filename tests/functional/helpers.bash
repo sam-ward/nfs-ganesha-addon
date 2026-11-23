@@ -122,6 +122,60 @@ stop_addon() {
     docker rm -f "$NAME" >/dev/null 2>&1 || true
 }
 
+# An ext4 filesystem the Docker daemon mounts as volume $DRIVE_VOLUME: a 64 MB
+# image in WORK on a loop device. losetup runs in a helper container with the
+# host's /dev, so the device exists where the daemon looks for it.
+DRIVE_VOLUME=nfs-ganesha-functional-drive
+host_dev() {
+    docker run --rm --privileged -v /dev:/dev -v "$WORK:$WORK" nfs-ganesha-addon-toolbox "$@"
+}
+make_drive() {  # [ext4]
+    local dev fs=${1:-ext4}
+    remove_drive
+    truncate -s 64M "$WORK/drive.img"
+    case $fs in
+        ext4) mkfs.ext4 -q -F "$WORK/drive.img" ;;
+    esac
+    dev=$(host_dev losetup -f --show "$WORK/drive.img")
+    # Remembered for remove_drive and make clean (the kernel names the backing
+    # file by its path in the helper container, so losetup -j can't find it).
+    echo "$dev" > "$WORK/drive.dev"
+    docker volume create -d local -o "type=$fs" -o "device=$dev" "$DRIVE_VOLUME" > /dev/null
+}
+remove_drive() {
+    docker volume rm "$DRIVE_VOLUME" > /dev/null 2>&1 || true
+    if [ -f "$WORK/drive.dev" ]; then
+        host_dev losetup -d "$(cat "$WORK/drive.dev")"
+        rm -f "$WORK/drive.dev"
+    fi
+    rm -f "$WORK/drive.img"
+}
+
+# NFS network storage the Docker daemon mounts as volume $NFS_VOLUME: a second
+# copy of the app on the bridge network, sharing WORK/nfs-src/media.
+NFS_VOLUME=nfs-ganesha-functional-nfs
+NFS_SOURCE=nfs-ganesha-functional-src
+make_nfs_storage() {
+    local ip
+    remove_nfs_storage
+    mkdir -p "$WORK/nfs-src/data" "$WORK/nfs-src/media"
+    echo "on the nas" > "$WORK/nfs-src/media/on-the-nas.txt"
+    echo '{"authorized_ips":["172.16.0.0/12"],"export_folders":["media"]}' > "$WORK/nfs-src/data/options.json"
+    docker run -d --name "$NFS_SOURCE" --cap-add DAC_READ_SEARCH --cap-add SYS_RESOURCE \
+        -v "$WORK/nfs-src/data:/data" -v "$WORK/nfs-src/media:/media" "$IMAGE" > /dev/null
+    ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$NFS_SOURCE")
+    for _ in $(seq 1 30); do
+        if bash -c "exec 3<>/dev/tcp/$ip/2049" 2>/dev/null; then break; fi
+        sleep 1
+    done
+    docker volume create -d local -o type=nfs -o "o=addr=$ip,vers=4.2,soft" -o device=:/media \
+        "$NFS_VOLUME" > /dev/null
+}
+remove_nfs_storage() {
+    docker volume rm "$NFS_VOLUME" > /dev/null 2>&1 || true
+    docker rm -f "$NFS_SOURCE" > /dev/null 2>&1 || true
+}
+
 mount_export() {
     if grep -q " $MNT " /proc/mounts; then
         echo "a previous mount is still on $MNT" >&2

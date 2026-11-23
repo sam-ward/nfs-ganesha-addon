@@ -1,7 +1,9 @@
 #!/bin/bash
 # Writes ganesha.conf for the add-on options to stdout. Log lines go to stderr.
-# Usage: gen-config.sh [options.json] [root] [network-info.json]
+# Usage: gen-config.sh [options.json] [root] [network-info.json] [mounts]
 #   root prefixes the folder existence check (tests only).
+#   mounts is the mount table to look for filesystems mounted inside the
+#   shared folders (default /proc/self/mounts; tests pass a fixture).
 #   network-info.json resolves "auto" in authorized_ips: the Supervisor's
 #   /network/info data (or run.sh's routing-table fallback in the same shape),
 #   plus a "source" field naming where it came from.
@@ -10,6 +12,7 @@ set -e
 CONFIG_PATH=${1:-/data/options.json}
 ROOT=${2:-/}
 NETWORK_INFO=${3:-}
+MOUNTS=${4:-/proc/self/mounts}
 
 # Prints the network (a.b.c.d/nn) of HA's primary interface, or fails.
 # Accepts the Supervisor v1 shape (interface, connected, ipv4.address[]) and
@@ -208,7 +211,7 @@ declare -A FOLDER_ID=(
 )
 declare -A LEGACY_ID=([local_apps]=17 [app_configs]=18)
 
-export_block() {  # <id> <path> <pseudo>
+export_block() {  # <id> <path> <pseudo> [RO]
     cat <<EOF
 
 EXPORT
@@ -222,7 +225,7 @@ EXPORT
     {
         Clients = $AUTHORIZED_IPS;
         Protocols = 4;
-        Access_Type = RW;
+        Access_Type = ${4:-RW};
     }
 }
 EOF
@@ -267,3 +270,144 @@ if [ "$EXPORTED" = " " ]; then
     echo "[ERROR] No export folders to share; select at least one in export_folders. Refusing to start." >&2
     exit 1
 fi
+
+# Filesystems mounted inside a shared folder: a USB drive under /media, or HA's
+# network storage. Ganesha registers one filesystem per device, and on HA OS
+# all the folders share the data partition, so it only knows that partition by
+# the first folder's path. A drive mounted inside a later folder then belongs
+# to no export: clients see the empty directory under it, and writes land
+# there. An export of its own fixes that. Clients still reach it through the
+# folder's mount (Ganesha joins the paths), and the same clients are allowed.
+# Mounts added after the app starts are picked up at the next start.
+#
+# Filesystems NFS can't serve (exFAT, network storage, ...) can't have an
+# export, and in a folder after the first on the same filesystem clients would
+# still see the directory under them, where writes "succeed" but are never
+# seen. There they get a read-only placeholder export instead, holding a file
+# that says why. Not in the first folder on a filesystem: Ganesha reaches the
+# mount from there, so clients already get an error, and a placeholder over
+# network storage there stops Ganesha at startup ("can't cross filesystems";
+# measured, D26).
+#
+# The mount table, by mount point (still escaped, \040 for a space). The last
+# mount at a path wins, as it hides the others. Plain bash throughout: the
+# AppArmor profile lets this script run only the few tools it needs.
+declare -A MSRC=() MFS=()
+if [ -r "$MOUNTS" ]; then
+    while read -r src mp fs _; do
+        MSRC[$mp]=$src; MFS[$mp]=$fs
+    done < "$MOUNTS"
+fi
+
+# Prints the mount point of the filesystem $1 is on: the longest one above it.
+mount_of() {
+    local p=$1
+    while [ -n "$p" ] && [ -z "${MSRC[$p]+set}" ]; do p=${p%/*}; done
+    echo "${p:-/}"
+}
+
+# Prints "<mountpoint> <fstype>" for each mount inside $1 that is a different
+# filesystem from the one it is mounted on (a bind of the same one is just a
+# directory), sorted so export ids don't depend on mount order.
+nested_mounts() {
+    local m p i j
+    local found=()
+    for m in "${!MSRC[@]}"; do
+        [[ "$m" == "$1"/* ]] || continue
+        p=$(mount_of "${m%/*}")
+        [ "${MSRC[$p]:-}" = "${MSRC[$m]}" ] && [ "${MFS[$p]:-}" = "${MFS[$m]}" ] && continue
+        found+=("$m")
+    done
+    for ((i = 1; i < ${#found[@]}; i++)); do
+        m=${found[i]}
+        for ((j = i - 1; j >= 0; j--)); do
+            [[ "${found[j]}" > "$m" ]] || break
+            found[j + 1]=${found[j]}
+        done
+        found[j + 1]=$m
+    done
+    for m in "${found[@]}"; do echo "$m ${MFS[$m]}"; done
+}
+
+# Export ids for nested mounts come from the path (they are in clients' file
+# handles, so must not change when other drives come and go): a 32-bit FNV-1a
+# hash of its bytes mapped to 100-65535, clear of the folders' 10-18; a
+# collision takes the next free one.
+USED_IDS=" ${FOLDER_ID[*]} ${LEGACY_ID[*]} "
+nested_id() {
+    local LC_ALL=C s=$1 h=2166136261 i c id
+    for ((i = 0; i < ${#s}; i++)); do
+        printf -v c '%d' "'${s:i:1}"
+        h=$(( ((h ^ (c & 255)) * 16777619) & 0xFFFFFFFF ))
+    done
+    id=$(( 100 + h % 65436 ))
+    while [[ "$USED_IDS" == *" $id "* ]]; do
+        id=$(( id >= 65535 ? 100 : id + 1 ))
+    done
+    USED_IDS+="$id "
+    echo "$id"
+}
+
+# Placeholders live in the app's own /data (on a filesystem Ganesha can
+# export, unlike the image's overlay), rebuilt at every start.
+PLACEHOLDERS=/data/nfs-placeholders
+PLACEHOLDER_FILE="THIS FOLDER CAN'T BE SHARED OVER NFS.txt"
+[ ! -d "${ROOT%/}$PLACEHOLDERS" ] || rm -rf "${ROOT%/}$PLACEHOLDERS"
+
+# placeholder <pseudo> <reason>: a read-only export at <pseudo> holding one file.
+placeholder() {
+    local id dir
+    id=$(nested_id "$1")
+    dir=$PLACEHOLDERS/$id
+    if mkdir -p "${ROOT%/}$dir" 2>/dev/null && printf '%s\n' \
+            "$1 can't be shared over NFS: $2." \
+            "" \
+            "What Home Assistant has at $1 isn't available here, and nothing can be" \
+            "written here. See the NFS app's log, and \"Drives and network storage inside" \
+            "a shared folder\" in its Documentation." > "${ROOT%/}$dir/$PLACEHOLDER_FILE" 2>/dev/null; then
+        echo "[NFS] Clients see a read-only folder at $1 that says so." >&2
+        export_block "$id" "$dir" "$1" RO
+    else
+        echo "[WARN] Couldn't create the placeholder for $1 in $PLACEHOLDERS; clients may see the empty folder under it." >&2
+    fi
+}
+
+SEEN_FS=" "
+for FOLDER in $EXPORTED; do
+    DIR=${FOLDER_PATH[$FOLDER]}
+    # Is an earlier shared folder on the same filesystem? (Then Ganesha knows
+    # the filesystem by that folder's path, and this folder's nested mounts
+    # are hidden from it.)
+    ROOT_MP=$(mount_of "$DIR")
+    FS_KEY="${MSRC[$ROOT_MP]:-?}|${MFS[$ROOT_MP]:-?}"
+    SHADOWED=no
+    [[ "$SEEN_FS" != *" $FS_KEY "* ]] || SHADOWED=yes
+    SEEN_FS+="$FS_KEY "
+    while read -r MP FSTYPE; do
+        [ -n "$MP" ] || continue
+        # The mount table escapes spaces as \040. Anything else escaped (tab,
+        # newline, backslash) or a double quote could break ganesha.conf.
+        MP=${MP//\\040/ }
+        PSEUDO="/$FOLDER${MP#"$DIR"}"
+        if [[ "$MP" == *[\\\"]* ]]; then
+            echo "[WARN] A filesystem mounted at ${PSEUDO} is not being shared: its path contains a character (\\ or \") that can't be shared safely. Rename the folder it's mounted on." >&2
+            continue
+        fi
+        case "$FSTYPE" in
+            exfat) WHY="it's an exFAT drive, and Linux can't share exFAT over NFS"
+                ADVICE="Reformat it as ext4 to share it over NFS." ;;
+            nfs|nfs4|cifs|smb3) WHY="it's network storage ($FSTYPE), which can't be shared again over NFS"
+                ADVICE="Connect clients to the storage's own server instead." ;;
+            fuse|fuse.*|fuseblk) WHY="it's a FUSE filesystem ($FSTYPE), which NFS-Ganesha can't share"
+                ADVICE="" ;;
+            tmpfs|ramfs) WHY="it's a memory filesystem ($FSTYPE), which NFS-Ganesha can't share"
+                ADVICE="" ;;
+            *)
+                echo "[NFS] Exporting: $PSEUDO ($FSTYPE filesystem mounted inside /$FOLDER)" >&2
+                export_block "$(nested_id "$PSEUDO")" "$MP" "$PSEUDO"
+                continue ;;
+        esac
+        echo "[WARN] $PSEUDO is not being shared: $WHY.${ADVICE:+ $ADVICE}" >&2
+        [ "$SHADOWED" = no ] || placeholder "$PSEUDO" "$WHY"
+    done < <(nested_mounts "$DIR")
+done

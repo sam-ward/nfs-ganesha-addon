@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixes
+ - **Drives mounted inside a shared folder are shared.** A USB drive or other filesystem mounted inside a shared folder (for example under `/media`) showed up as an empty folder when other folders were also shared, and files written to it ended up hidden under the drive, invisible from Home Assistant. The app now gives each such drive its own export when it starts, and clients reach it through the folder as before. Restart the app after connecting a drive. exFAT drives, network storage and other filesystems that can't be shared over NFS are left out, with the reason in the log, and clients see a read-only folder in their place with a file that explains why. If you only shared the folder holding the drive (where it already worked), remount it on your clients after updating. Thanks to pagin on the Home Assistant Community forum for reporting it.
+
 ## [2.0.2] - 2026-12-29
 
 This release fixes two security bugs in NFS-Ganesha. One can be reached by any device that can connect to the NFS port, even if it isn't in `authorized_ips`, so everyone should update.
