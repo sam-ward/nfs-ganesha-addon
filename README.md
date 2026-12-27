@@ -13,7 +13,7 @@ Expose Home Assistant folders via NFS using nfs-ganesha in userspace.
 - Select which Home Assistant folders to export
 - IP-based access control with support for multiple IPs/subnets
 - Userspace implementation (no kernel modules required)
-- Works with host network mode for best compatibility
+- Uses host networking
 - Read-write access to all exported folders
 
 ## Installation
@@ -63,7 +63,9 @@ export_folders:
 
 #### `authorized_ips` (required)
 
-List of IP addresses or CIDR subnets allowed to access the NFS shares, and/or `auto`. **Treat every client you allow as trusted with all of Home Assistant's data, not just the shared folders**, and keep this list tight: see "Security" in the app's Documentation. Each entry must be an IPv4 or IPv6 address, subnet (for example `192.168.1.0/24`), hostname or host pattern (`*.lan`), a netgroup (`@name`), `auto` or `*`; if an entry is anything else (a typo such as `192.168.1.0/33`), the app refuses to start and names it in the log.
+List of IP addresses or CIDR subnets allowed to access the NFS shares, and/or `auto`. **Treat every client you allow as trusted with all of Home Assistant's data, not just the shared folders**, and keep this list tight: see "Security" in the app's Documentation.
+
+Each entry must be an IPv4 or IPv6 address, subnet (for example `192.168.1.0/24`), hostname or host pattern (`*.lan`), a netgroup (`@name`), `auto` or `*`; if an entry is anything else (a typo such as `192.168.1.0/33`), the app refuses to start and names it in the log.
 
 `auto` is replaced at each start by the subnet of Home Assistant's primary network interface (from Settings → System → Network), for example `192.168.1.0/24`. If it can't resolve it (for example while Home Assistant is still starting), the app waits for up to a minute. If it can't be resolved after that, the app refuses to start and logs why. Clients on other subnets, VPNs or VLANs need their own entries.
 
@@ -146,7 +148,7 @@ log_level: WARN
 sudo mount -t nfs4 <HA_IP>:/ /mnt/homeassistant
 
 # Or mount individual exports
-sudo mount -t nfs4 <HA_IP>:/config /mnt/ha-config
+sudo mount -t nfs4 <HA_IP>:/share /mnt/ha-share
 ```
 
 **Make permanent** - Add to `/etc/fstab`:
@@ -157,7 +159,7 @@ sudo mount -t nfs4 <HA_IP>:/config /mnt/ha-config
 ### macOS
 
 ```bash
-sudo mount -t nfs -o nfsvers=4 <HA_IP>:/config /Volumes/ha-config
+sudo mount -t nfs -o nfsvers=4 <HA_IP>:/share /Volumes/ha-share
 ```
 
 ### Windows

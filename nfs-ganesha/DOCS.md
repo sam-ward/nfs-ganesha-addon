@@ -8,7 +8,7 @@
 2. Install the "NFS Server (Ganesha)" app
 3. Configure the app (see Configuration below)
 4. Start the app
-5. Recommended: turn on **Watchdog** on the app's Info page, so Home Assistant restarts the app if it stops unexpectedly or NFS stops responding.
+5. Recommended: turn on **Watchdog** on the app's Info tab, so Home Assistant restarts the app if it stops unexpectedly or NFS stops responding.
 
 ## Configuration
 
@@ -64,7 +64,7 @@ authorized_ips:
 # Allow multiple networks
 authorized_ips:
   - "192.168.1.0/24"
-  - "10.0.0.0/8"
+  - "10.20.0.0/24"
 
 # Allow specific IPs
 authorized_ips:
@@ -165,15 +165,15 @@ sudo mount -t nfs4 <HA_IP>:/ /mnt/homeassistant
 ```
 
 You can then access:
-- `/mnt/homeassistant/config`
-- `/mnt/homeassistant/backup`
+- `/mnt/homeassistant/share`
 - `/mnt/homeassistant/media`
-- etc.
+- `/mnt/homeassistant/backup`
+- and any other folders you share
 
 **Mount individual export:**
 ```bash
-sudo mkdir -p /mnt/ha-config
-sudo mount -t nfs4 <HA_IP>:/config /mnt/ha-config
+sudo mkdir -p /mnt/ha-share
+sudo mount -t nfs4 <HA_IP>:/share /mnt/ha-share
 ```
 
 #### Make Permanent
@@ -185,7 +185,7 @@ Add to `/etc/fstab`:
 <HA_IP>:/  /mnt/homeassistant  nfs4  defaults,_netdev  0  0
 
 # Or mount individually
-<HA_IP>:/config  /mnt/ha-config  nfs4  defaults,_netdev  0  0
+<HA_IP>:/share  /mnt/ha-share  nfs4  defaults,_netdev  0  0
 <HA_IP>:/backup  /mnt/ha-backup  nfs4  defaults,_netdev  0  0
 ```
 
@@ -204,7 +204,7 @@ sudo umount /mnt/homeassistant
 sudo mkdir -p /Volumes/homeassistant
 
 # Mount
-sudo mount -t nfs -o nfsvers=4 <HA_IP>:/config /Volumes/homeassistant
+sudo mount -t nfs -o nfsvers=4 <HA_IP>:/share /Volumes/homeassistant
 
 # Unmount
 sudo umount /Volumes/homeassistant
@@ -275,36 +275,27 @@ nc -zv <HA_IP> 2049
 
 ### "No such file or directory" when mounting
 
-**Cause:** Your client isn't in `authorized_ips`. NFS-Ganesha hides exports from clients it doesn't allow, so the mount fails as if the folder didn't exist.
+**Cause:** Either the folder isn't shared, or your client isn't in `authorized_ips`. NFS-Ganesha hides exports from clients it doesn't allow, so both give the same error.
 
 **Solution:**
-1. Check the app's log for the `authorized_ips "auto" ->` line to see which subnet `auto` resolved to
-2. If your client is on another subnet (a VPN or VLAN, for example), add that subnet to `authorized_ips`
-3. Restart the app
-
-### Permission denied
-
-**Cause:** Your client IP is not in the `authorized_ips` list.
-
-**Solution:**
-1. Find your client IP
-2. Add it to `authorized_ips` in the app's configuration
-3. Restart the app
+1. Check that the folder is in `export_folders` (by default only `share`, `media` and `backup` are)
+2. Check the app's log for the `authorized_ips "auto" ->` line to see which subnet `auto` resolved to
+3. If your client is on another subnet (a VPN or VLAN, for example), add that subnet to `authorized_ips`
+4. Restart the app if you changed its configuration
 
 ### Mount hangs or times out
 
 **Cause:** Network issues or firewall blocking NFS traffic.
 
 **Solution:**
-- Ensure client and server are on the same network/VLAN
+- Check the client can reach Home Assistant over the network, especially from another subnet or VLAN
 - Check the firewall allows port 2049 (TCP)
-- Try adding mount options: `-o soft,timeo=10`
 
 ### Stale file handle error
 
-**Cause:** The NFS server was restarted while files were mounted.
+**Cause:** The share's internal id changed while it was mounted. This can happen once when updating from a version before 2.0.0.
 
-**Solution:**
+**Solution:** Unmount the share on the client and mount it again.
 ```bash
 # Force unmount
 sudo umount -f /mnt/homeassistant
@@ -361,7 +352,7 @@ This doesn't change the server configuration, just prevents the client from writ
 You can mount different exports to different locations:
 
 ```bash
-sudo mount -t nfs4 <HA_IP>:/config /mnt/ha-config
+sudo mount -t nfs4 <HA_IP>:/share /mnt/ha-share
 sudo mount -t nfs4 <HA_IP>:/media /mnt/ha-media
 sudo mount -t nfs4 <HA_IP>:/backup /mnt/ha-backup
 ```
