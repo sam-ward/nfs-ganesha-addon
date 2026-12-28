@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.0.1] - 2026-12-28
+
+**Updating from 1.2.x? Read the breaking changes under 2.0.0 below first.** If you never saved the app's options, fewer folders are shared after the update, and only with Home Assistant's own network.
+
+ - **Security updates from Debian.** The app's base image is updated from Debian 13.7 to 13.8, with security fixes for glibc, OpenSSL, zlib, xz, zstd, PCRE2 and passwd. NFS-Ganesha itself and the app's options are unchanged.
+ - **Corrected the 2.0.0 notes about auto-update.** They said Home Assistant wouldn't install 2.0.0 automatically. With auto-update on, it can.
+
 ## [2.0.0] - 2026-12-26
 
 This release marks a fairly major overhaul of the NFS Ganesha app. The base has been rebuilt on Debian trixie with nfs-ganesha 9.14 from trixie-backports (was 4.3) plus several backported upstream fixes, which resolves a number of NFS-level bugs. The configuration has been overhauled and brought up to current Home Assistant standards, including the share names. And I now publish the app as prebuilt images for supported platforms, so installs and updates should be quicker.
@@ -21,7 +28,7 @@ A large amount of development has also gone into automated testing and builds, w
  - **Safer defaults.** For new installations, the app only shares `share`, `media` and `backup` by default, and only with clients on Home Assistant's own network (`auto`). **If you never changed and saved the app's configuration options, these defaults will apply when you update:**
    - `config`, `ssl`, `addons`/`local_apps` and `addon_configs`/`app_configs` stop being shared, and
    - clients outside Home Assistant's subnet (e.g. VPN, other VLANs) are refused. Add them back in the options if you need them.
- - **Because of these changes, Home Assistant won't install this update automatically,** even with auto-update on. You will need to trigger the update manually once you've read these notes.
+ - **If auto-update is on, Home Assistant may install this version by itself.** Turn it off first if you want to read these notes and check your options before updating.
  - **Remount may be needed.** Each shared folder now has a fixed export id, so adding or removing other folders no longer breaks existing mounts. Updating may change a folder's id once, and a client that has `/addons` or `/addon_configs` mounted, or any folder of an install that didn't share all seven 1.2.x folders, may report a "stale file handle". Unmount the share (on the client) and mount it again to resolve.
  - **`authorized_ips` entries are now syntax checked.** An entry that isn't an IP address, subnet, hostname or host pattern, `@netgroup`, `auto` or `*` (for example a typo like `192.168.1.0/33`) stops the app from starting, with the entry named in the log, instead of producing a configuration that could silently match no one.
 

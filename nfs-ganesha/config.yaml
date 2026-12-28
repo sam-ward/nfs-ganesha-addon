@@ -1,5 +1,5 @@
 name: NFS Server (Ganesha)
-version: "2.0.0"
+version: "2.0.1"
 slug: nfs_ganesha
 description: Expose Home Assistant folders via NFS using nfs-ganesha
 url: https://github.com/sam-ward/nfs-ganesha-addon
@@ -7,8 +7,9 @@ url: https://github.com/sam-ward/nfs-ganesha-addon
 # before they're pushed; the Supervisor pulls these instead of building.
 image: ghcr.io/sam-ward/{arch}-addon-nfs_ganesha
 # 2.0.0 changes the defaults for installs that never saved their options (see
-# the CHANGELOG), so the Supervisor won't auto-update across it: users update
-# by hand, after seeing the changelog.
+# the CHANGELOG). The Supervisor (as of 2026.12.4) reads this list from the
+# installed version, so it doesn't stop 1.2.x, which has no list, from
+# auto-updating.
 breaking_versions:
   - "2.0.0"
 startup: system
