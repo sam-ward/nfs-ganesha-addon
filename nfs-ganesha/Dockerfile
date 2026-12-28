@@ -9,7 +9,7 @@
 # use-after-frees in NFSv4.1 SEQUENCE, which any host reaching port 2049 can
 # send. The rest harden request handling and fix leaks.
 # Drop each one once trixie-backports ships it.
-FROM debian:trixie-slim@sha256:a99cfc517144bc59b1978475ec53b46ecabec7e43635402ee5b77cc54cd1b20a AS ganesha
+FROM debian:trixie-20261218-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS ganesha
 ARG GANESHA_VERSION=9.14-1~bpo13+1
 RUN printf '%s\n' 'deb http://deb.debian.org/debian trixie-backports main' \
         'deb-src http://deb.debian.org/debian trixie main' \
@@ -38,7 +38,7 @@ RUN for p in debian/patches/addon/*.patch; do echo "addon/${p##*/}" >> debian/pa
 FROM scratch AS dbgsym
 COPY --from=ganesha /build/nfs-ganesha-dbgsym_*.deb /build/nfs-ganesha-vfs-dbgsym_*.deb /
 
-FROM debian:trixie-slim@sha256:a99cfc517144bc59b1978475ec53b46ecabec7e43635402ee5b77cc54cd1b20a
+FROM debian:trixie-20261218-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 
 # Install Ganesha (the packages built above; libntirpc from trixie-backports),
 # utils, and dependencies. Everything else is trixie.
