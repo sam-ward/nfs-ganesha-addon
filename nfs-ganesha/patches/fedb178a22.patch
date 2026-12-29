@@ -1,0 +1,59 @@
+From fedb178a22306b7b176dbd89a8a93b7d3ea58f5b Mon Sep 17 00:00:00 2001
+From: Roy Babayov <roybabayov@google.com>
+Date: Tue, 10 Nov 2026 20:17:46 +0000
+Subject: [PATCH] Don't keep READ replies in the NFSv4.1 reply cache
+
+- A READ reply hands its data buffer to the transport, which frees it
+  once the reply is sent, but the slot reply cache still points to it.
+- So replaying a READ request that asked to be cached (sa_cachethis)
+  sends freed heap memory and frees the buffer again.
+- Return NFS4ERR_REP_TOO_BIG_TO_CACHE (the RFC 8881 error for a reply
+  the server can't cache) for READ and READ_PLUS in such requests.
+- The Linux client never asks to cache READ or READ_PLUS replies, so it
+  isn't affected.
+
+Change-Id: I9452f58a5f7739138d4aa06c7f49f3843b65d7b7
+Signed-off-by: Roy Babayov <roybabayov@google.com>
+---
+ src/Protocols/NFS/nfs4_op_read.c | 18 ++++++++++++++++++
+ 1 file changed, 18 insertions(+)
+
+diff --git a/src/Protocols/NFS/nfs4_op_read.c b/src/Protocols/NFS/nfs4_op_read.c
+index 31f0dddef..8f85822b0 100644
+--- a/src/Protocols/NFS/nfs4_op_read.c
++++ b/src/Protocols/NFS/nfs4_op_read.c
+@@ -1098,6 +1098,15 @@ enum nfs_req_result nfs4_op_read(struct nfs_argop4 *op, compound_data_t *data,
+ 	/* Say we are managing NFS4_OP_READ */
+ 	resp->resop = NFS4_OP_READ;
+ 
++	/* Encoding the reply hands the read buffer to the transport, which
++	 * frees it once the reply is sent. So the slot reply cache can't keep
++	 * READ data: a replay would send freed memory and free it again.
++	 */
++	if (data->sa_cachethis) {
++		res_READ4->status = NFS4ERR_REP_TOO_BIG_TO_CACHE;
++		return NFS_REQ_ERROR;
++	}
++
+ 	if ((data->minorversion > 0) && nfs4_Is_Fh_DSHandle(&data->currentFH)) {
+ 		/* DS handle, call op_dsread */
+ 		return op_dsread(op, data, resp);
+@@ -1188,6 +1197,15 @@ enum nfs_req_result nfs4_op_read_plus(struct nfs_argop4 *op,
+ 	/* Say we are managing NFS4_OP_READ_PLUS */
+ 	resp->resop = NFS4_OP_READ_PLUS;
+ 
++	/* Like READ data, READ_PLUS data can't be kept in the slot reply cache
++	 * (see nfs4_op_read()).
++	 */
++	if (data->sa_cachethis) {
++		resp->nfs_resop4_u.opread_plus.rpr_status =
++			NFS4ERR_REP_TOO_BIG_TO_CACHE;
++		return NFS_REQ_ERROR;
++	}
++
+ 	if ((data->minorversion > 0) && nfs4_Is_Fh_DSHandle(&data->currentFH)) {
+ 		/* DS handle, call op_dsread */
+ 		return op_dsread_plus(op, data, resp, &info);
+-- 
+2.43.0
+
