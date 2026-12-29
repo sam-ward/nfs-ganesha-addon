@@ -642,6 +642,37 @@ PY
     [ "$(docker inspect -f '{{.State.Running}}' "$NAME")" = true ]
 }
 
+@test "a READ isn't kept in the session reply cache (CVE-2026-123042 fix)" {
+    # Upstream fedb178a22 refuses to cache READ replies, whose buffer is freed
+    # once they're sent. Normal reads must still work.
+    run python3 -I "$BATS_TEST_DIRNAME/nfs41-slot-replay.py" read
+    assert_success
+    assert_line "read NFS4_OK"
+    assert_line "read_cachethis NFS4ERR_REP_TOO_BIG_TO_CACHE"
+}
+
+@test "security: port 2049 answers NFSv4 and no other RPC service" {
+    # NFSv3's side services take requests before any export's client list is
+    # checked. Ganesha 9.14 answers NFSACL even with NFSv3 off, so the image is
+    # built without it (CVE-2026-147502). This sends each one's no-op NULL call.
+    run python3 -I - <<'PY'
+import socket, struct
+SERVICES = {"NFSv4": (100003, 4), "NFSv3": (100003, 3), "MOUNT": (100005, 3),
+            "NLM": (100021, 4), "RQUOTA": (100011, 1), "NFSACL": (100227, 3)}
+for name, (prog, vers) in SERVICES.items():
+    with socket.create_connection(("127.0.0.1", 2049), timeout=10) as s:
+        call = struct.pack(">6I", 1, 0, 2, prog, vers, 0) + bytes(16)
+        s.sendall(struct.pack(">I", 0x80000000 | len(call)) + call)
+        reply = s.recv(4096)
+    # Record mark, xid, REPLY, MSG_ACCEPTED, verifier (2 words), accept status.
+    words = struct.unpack(">7I", reply[:28])
+    print(name, "answered" if words[2:4] == (1, 0) and words[6] == 0 else "refused")
+PY
+    assert_success
+    assert_output "$(printf '%s\n' 'NFSv4 answered' 'NFSv3 refused' 'MOUNT refused' \
+        'NLM refused' 'RQUOTA refused' 'NFSACL refused')"
+}
+
 @test "a lock held by one process makes a second process's lock fail (EAGAIN)" {
     # SQLite and other databases on a share depend on working locks.
     mount_export /config

@@ -5,7 +5,7 @@ on:
     branches: [main, beta]
   pull_request:
   # Weekly, to catch drift nobody committed: base image updates, Debian
-  # package changes, the pinned Ganesha source leaving trixie-backports.
+  # package changes, the archive snapshot Ganesha comes from going away.
   # GitHub emails the repository owner when a scheduled run fails.
   schedule:
     - cron: "17 3 * * 1"
