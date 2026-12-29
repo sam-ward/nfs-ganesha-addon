@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+
+ - The app is now built against a fixed copy of Debian's backports packages, as the newer ones there don't work with this version of NFS-Ganesha.
+
 ## [2.0.1] - 2026-12-28
 
 **Updating from 1.2.x? Read the breaking changes under 2.0.0 below first.** If you never saved the app's options, fewer folders are shared after the update, and only with Home Assistant's own network.
