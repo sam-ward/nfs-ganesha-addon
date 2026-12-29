@@ -1,11 +1,14 @@
 # Changelog
 
-## [Unreleased]
+## [2.0.2] - 2026-12-29
 
- - **Security fixes for NFS-Ganesha.**
-   - NFS-Ganesha answered NFSv3 ACL requests even though this app turns NFSv3 off, from any host able to reach the NFS port, including ones not in `authorized_ips`. That code has a known memory-safety bug (CVE-2026-147502). The app only uses NFSv4, so NFS-Ganesha is now built without it.
-   - Backported the upstream fix for CVE-2026-123042, where repeating a cached NFSv4.1 read could crash NFS-Ganesha or return the wrong memory.
- - The app is now built against a fixed copy of Debian's backports packages, as the newer ones there don't work with this version of NFS-Ganesha.
+This release fixes two security bugs in NFS-Ganesha. One can be reached by any device that can connect to the NFS port, even if it isn't in `authorized_ips`, so everyone should update.
+
+**Updating from 1.2.x? Read the breaking changes under 2.0.0 below first.** If you never saved the app's options, fewer folders are shared after the update, and only with Home Assistant's own network.
+
+ - **Security fix: NFSv3 ACL requests (CVE-2026-147502).** NFS-Ganesha answered these requests even though the app turns NFSv3 off, and without checking `authorized_ips`. The code that handles them has a memory-safety bug that could crash NFS-Ganesha or possibly let an attacker run code. The app only uses NFSv4, so NFS-Ganesha is now built without it. 1.2.x is affected too.
+ - **Security fix: repeated NFSv4.1 reads (CVE-2026-123042).** An allowed client could crash NFS-Ganesha, or read parts of its memory, by repeating a read request. This affects 2.0.0 and 2.0.1, and is fixed with a backport from upstream.
+ - The app is now built with a fixed version of Debian's backports packages, because the latest ones don't work with this version of NFS-Ganesha.
 
 ## [2.0.1] - 2026-12-28
 
