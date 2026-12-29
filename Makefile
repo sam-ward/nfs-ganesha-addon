@@ -37,8 +37,10 @@ lint: toolbox
 unit: toolbox
 	$(RUN) bats tests/unit
 
+# with-ntfs3.sh offers to load the driver the NTFS test needs, if this machine
+# doesn't load it by itself.
 functional: toolbox
-	$(RUN_PRIV) bats tests/functional
+	scripts/with-ntfs3.sh $(RUN_PRIV) bats tests/functional
 
 test: lint unit functional
 
