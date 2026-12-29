@@ -122,6 +122,14 @@ stop_addon() {
     docker rm -f "$NAME" >/dev/null 2>&1 || true
 }
 
+# Whether the host's kernel can mount filesystem type $1. Trying a mount (of
+# /dev/null, so it always fails) makes the kernel load the driver if it can;
+# the driver is then in the kernel's list.
+kernel_supports() {
+    # shellcheck disable=SC2016  # $1 is for the container's sh
+    host_dev sh -c 'mount -t "$1" /dev/null /mnt 2>/dev/null; grep -qw "$1" /proc/filesystems' sh "$1"
+}
+
 # An ext4 filesystem the Docker daemon mounts as volume $DRIVE_VOLUME: a 64 MB
 # image in WORK on a loop device. losetup runs in a helper container with the
 # host's /dev, so the device exists where the daemon looks for it.
@@ -129,13 +137,14 @@ DRIVE_VOLUME=nfs-ganesha-functional-drive
 host_dev() {
     docker run --rm --privileged -v /dev:/dev -v "$WORK:$WORK" nfs-ganesha-addon-toolbox "$@"
 }
-make_drive() {  # [ext4|vfat]
+make_drive() {  # [ext4|vfat|ntfs3]
     local dev fs=${1:-ext4}
     remove_drive
     truncate -s 64M "$WORK/drive.img"
     case $fs in
         ext4) mkfs.ext4 -q -F "$WORK/drive.img" ;;
         vfat) mkfs.vfat "$WORK/drive.img" > /dev/null ;;
+        ntfs3) mkntfs -q -F -f "$WORK/drive.img" > /dev/null ;;
     esac
     dev=$(host_dev losetup -f --show "$WORK/drive.img")
     # Remembered for remove_drive and make clean (the kernel names the backing

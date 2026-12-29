@@ -771,6 +771,16 @@ check_drive() {
     check_drive vfat
 }
 
+@test "an NTFS drive mounted inside a shared folder is served (no ACL support, addon-vfs-acl-enotsup)" {
+    # Some distributions block the kernel's ntfs3 driver (Linux Mint does). HA OS
+    # and GitHub's runners have it, so in CI a missing driver is a failure.
+    if ! kernel_supports ntfs3; then
+        [ -z "${CI:-}" ] || fail "this runner's kernel has no ntfs3 driver"
+        skip "this machine's kernel has no usable ntfs3 driver"
+    fi
+    check_drive ntfs3
+}
+
 # Checks /media/$1 on the current mount is the read-only placeholder: its file
 # says why, and writes fail visibly instead of landing under the mount.
 assert_placeholder() {

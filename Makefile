@@ -14,10 +14,11 @@ RUN = docker run --rm -v "$(CURDIR):$(CURDIR)" -w "$(CURDIR)" \
 # privileged, on the host network. They see host PIDs so they can inspect the
 # add-on's processes from outside (docker exec would run under its AppArmor profile).
 # IMAGE and SKIP_BUILD (when set) make it test a given image, e.g. the exact
-# image the publish workflow is about to push.
+# image the publish workflow is about to push. CI (set on GitHub's runners)
+# turns a skip for a missing kernel driver into a failure.
 RUN_PRIV = docker run --rm -v "$(CURDIR):$(CURDIR)" -w "$(CURDIR)" \
 	--privileged --network host --pid host -v /var/run/docker.sock:/var/run/docker.sock \
-	-e IMAGE -e SKIP_BUILD $(TOOLBOX)
+	-e IMAGE -e SKIP_BUILD -e CI $(TOOLBOX)
 endif
 
 .PHONY: toolbox lint unit functional test clean
