@@ -13,8 +13,9 @@ ARG BACKPORTS_SNAPSHOT=20261228T000000Z
 # listing that meets a file replaced outside Ganesha frees a cached directory
 # chunk still in use, and crashes). 5ec52b7723 and 78fd44e022 (15.13) fix
 # use-after-frees in NFSv4.1 SEQUENCE, which any host reaching port 2049 can
-# send. The rest harden request handling and fix leaks.
-# Drop each one when moving to a Ganesha version that includes it.
+# send. fedb178a22 (15.12) stops READ replies being kept for replay after their
+# buffer is freed (CVE-2026-123042). The rest harden request handling and fix
+# leaks. Drop each one when moving to a Ganesha version that includes it.
 FROM debian:trixie-20261218-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS ganesha
 ARG GANESHA_VERSION=9.14-1~bpo13+1
 ARG BACKPORTS_SNAPSHOT
@@ -32,8 +33,12 @@ COPY patches/ /build/src/debian/patches/addon/
 WORKDIR /build/src
 # apt-get source has already applied Debian's series, so quilt applies ours.
 # The +addon1 version suffix marks the packages as rebuilt here.
+# USE_NFSACL3=OFF leaves out the NFSv3 ACL service: this app is NFSv4 only, but
+# Ganesha answers it even with NFSv3 off, to any host (CVE-2026-147502).
 RUN for p in debian/patches/addon/*.patch; do echo "addon/${p##*/}" >> debian/patches/series; done \
     && QUILT_PATCHES=debian/patches quilt push -a \
+    && sed -i 's/-DUSE_9P=ON/& -DUSE_NFSACL3=OFF/' debian/rules \
+    && grep -q -e '-DUSE_NFSACL3=OFF' debian/rules \
     && sed -i '1s/(\([^)]*\))/(\1+addon1)/' debian/changelog \
     && if ! DEB_BUILD_OPTIONS="nocheck nodoc parallel=$(nproc)" \
             dpkg-buildpackage -B -uc -us > /build/build.log 2>&1; then \

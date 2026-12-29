@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+ - **Security fixes for NFS-Ganesha.**
+   - NFS-Ganesha answered NFSv3 ACL requests even though this app turns NFSv3 off, from any host able to reach the NFS port, including ones not in `authorized_ips`. That code has a known memory-safety bug (CVE-2026-147502). The app only uses NFSv4, so NFS-Ganesha is now built without it.
+   - Backported the upstream fix for CVE-2026-123042, where repeating a cached NFSv4.1 read could crash NFS-Ganesha or return the wrong memory.
  - The app is now built against a fixed copy of Debian's backports packages, as the newer ones there don't work with this version of NFS-Ganesha.
 
 ## [2.0.1] - 2026-12-28
