@@ -5,7 +5,7 @@ on:
     branches: [main, beta]
   pull_request:
   # Weekly, to catch drift nobody committed: base image updates, Debian
-  # package changes, the pinned Ganesha source leaving trixie-backports.
+  # package changes, the archive snapshot Ganesha comes from going away.
   # GitHub emails the repository owner when a scheduled run fails.
   schedule:
     - cron: "17 3 * * 1"
@@ -17,7 +17,7 @@ jobs:
   lint:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - name: HA app linter
         uses: frenck/action-app-linter@v2
         with: {path: ./nfs-ganesha}
@@ -26,7 +26,7 @@ jobs:
   unit:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - run: make unit
 
   changes:
@@ -36,7 +36,7 @@ jobs:
     outputs:
       addon: ${{ steps.filter.outputs.addon }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - id: filter
         uses: dorny/paths-filter@v4
         with:
@@ -63,7 +63,7 @@ jobs:
     name: functional (${{ matrix.arch }})
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - name: Port 2049 is free
         run: "! ss -tln | grep -E ':2049\\b'"
       - run: make functional
@@ -81,7 +81,7 @@ jobs:
     if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'schedule'
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - name: Images exist for config.yaml's version
         run: |
           image=$(sed -n 's/^image: *//p' nfs-ganesha/config.yaml)
