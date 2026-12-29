@@ -577,6 +577,21 @@ export_for() {
     assert_equal "$(id_of /media/MUSIC)" "$music"
 }
 
+@test "nested mounts: two paths that hash to the same export id get different ones" {
+    # Both hash to 19934. One of each kind, as drives and placeholders share the ids.
+    local fs
+    for fs in ext4 exfat; do
+        printf '%s\n' '/dev/vda8 /share ext4 rw 0 0' '/dev/vda8 /media ext4 rw 0 0' \
+            '/dev/sda1 /media/disk259 ext4 rw 0 0' "/dev/sdb1 /media/disk556 $fs rw 0 0" \
+            > "$BATS_TEST_TMPDIR/mounts.txt"
+        MOUNTS="$BATS_TEST_TMPDIR/mounts.txt" run --separate-stderr gen_json \
+            '{"authorized_ips":["192.168.1.0/24"],"export_folders":["share","media"]}'
+        assert_success
+        export_for /media/disk259 | grep -qx '    Export_Id = 19934;' || fail "$fs: disk259 isn't 19934"
+        export_for /media/disk556 | grep -qx '    Export_Id = 19935;' || fail "$fs: disk556 isn't 19935"
+    done
+}
+
 @test "nested mounts: none found, or the mount table unreadable, adds no exports" {
     run --separate-stderr gen_json "$NESTED"
     assert_success

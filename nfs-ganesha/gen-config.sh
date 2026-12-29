@@ -332,7 +332,8 @@ nested_mounts() {
 # Export ids for nested mounts come from the path (they are in clients' file
 # handles, so must not change when other drives come and go): a 32-bit FNV-1a
 # hash of its bytes mapped to 100-65535, clear of the folders' 10-18; a
-# collision takes the next free one.
+# collision takes the next free one. Sets NESTED_ID instead of printing it: in a
+# $(...) subshell, the change to USED_IDS would be lost.
 USED_IDS=" ${FOLDER_ID[*]} ${LEGACY_ID[*]} "
 nested_id() {
     local LC_ALL=C s=$1 h=2166136261 i c id
@@ -345,7 +346,7 @@ nested_id() {
         id=$(( id >= 65535 ? 100 : id + 1 ))
     done
     USED_IDS+="$id "
-    echo "$id"
+    NESTED_ID=$id
 }
 
 # Placeholders live in the app's own /data (on a filesystem Ganesha can
@@ -357,7 +358,8 @@ PLACEHOLDER_FILE="THIS FOLDER CAN'T BE SHARED OVER NFS.txt"
 # placeholder <pseudo> <reason>: a read-only export at <pseudo> holding one file.
 placeholder() {
     local id dir
-    id=$(nested_id "$1")
+    nested_id "$1"
+    id=$NESTED_ID
     dir=$PLACEHOLDERS/$id
     if mkdir -p "${ROOT%/}$dir" 2>/dev/null && printf '%s\n' \
             "$1 can't be shared over NFS: $2." \
@@ -404,7 +406,8 @@ for FOLDER in $EXPORTED; do
                 ADVICE="" ;;
             *)
                 echo "[NFS] Exporting: $PSEUDO ($FSTYPE filesystem mounted inside /$FOLDER)" >&2
-                export_block "$(nested_id "$PSEUDO")" "$MP" "$PSEUDO"
+                nested_id "$PSEUDO"
+                export_block "$NESTED_ID" "$MP" "$PSEUDO"
                 continue ;;
         esac
         echo "[WARN] $PSEUDO is not being shared: $WHY.${ADVICE:+ $ADVICE}" >&2
