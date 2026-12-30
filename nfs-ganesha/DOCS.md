@@ -129,16 +129,18 @@ export_folders:
 
 #### Drives and network storage inside a shared folder
 
-A drive mounted inside a shared folder, for example a USB drive mounted under `/media`, is shared along with the folder: clients see it at the same path (`/media/<drive>`) through their `/media` mount. The app looks for these drives when it starts, so **restart the app after connecting a drive**. The log lists each one it finds and what it did with it.
+> **Experimental (new in 2.1.0).** Please report any problems, with the app's log. See [A drive is missing or empty](#a-drive-is-missing-or-empty).
+
+A drive mounted inside a shared folder, for example a USB drive mounted under `/media`, is shared along with the folder: clients see it at the same path (`/media/<drive>`) through their `/media` mount. Every client allowed in `authorized_ips` can read and write it, as with the folder itself. The app looks for these drives when it starts, so **restart the app after connecting a drive**. The log lists each one it finds and what it did with it.
 
 Some filesystems can't be shared over NFS:
 - **exFAT drives.** Linux can't share exFAT over NFS. Reformat the drive as ext4 to share it.
 - **Network storage** (Settings → System → Storage, or any other NFS or SMB/CIFS mount). It can't be shared again over NFS; connect your clients to the storage's own server instead.
-- **FUSE filesystems** and memory filesystems (tmpfs).
+- **FUSE filesystems**, including NTFS drives mounted with `ntfs-3g` (`fuseblk` in the log), and memory filesystems (tmpfs).
 
 The app leaves them out and says why in the log (`[WARN] /media/<drive> is not being shared: ...`). On clients, the folder is read-only and holds one file, `THIS FOLDER CAN'T BE SHARED OVER NFS.txt`, that says why, so writes fail with "Read-only file system" instead of going somewhere Home Assistant can't see. In the first shared folder of your selection that is on Home Assistant's data partition (for example `media` if it's the only one), clients get an error instead ("Invalid argument" or "Invalid cross-device link").
 
-ext4, FAT32 and NTFS drives can all be shared. FAT32 has no Unix owners or permissions, so on a FAT32 drive, changing a file's mode from a client has no effect, and changing its owner fails with "Operation not permitted".
+ext4, FAT32 and NTFS drives can all be shared, but NTFS only when it's mounted with the kernel's `ntfs3` driver, which Home Assistant OS includes. FAT32 has no Unix owners or permissions, so on a FAT32 drive, changing a file's mode from a client has no effect, and changing its owner fails with "Operation not permitted".
 
 ### Option: `log_level`
 
