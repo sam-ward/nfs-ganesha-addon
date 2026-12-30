@@ -14,10 +14,11 @@ RUN = docker run --rm -v "$(CURDIR):$(CURDIR)" -w "$(CURDIR)" \
 # privileged, on the host network. They see host PIDs so they can inspect the
 # add-on's processes from outside (docker exec would run under its AppArmor profile).
 # IMAGE and SKIP_BUILD (when set) make it test a given image, e.g. the exact
-# image the publish workflow is about to push.
+# image the publish workflow is about to push. CI (set on GitHub's runners)
+# turns a skip for a missing kernel driver into a failure.
 RUN_PRIV = docker run --rm -v "$(CURDIR):$(CURDIR)" -w "$(CURDIR)" \
 	--privileged --network host --pid host -v /var/run/docker.sock:/var/run/docker.sock \
-	-e IMAGE -e SKIP_BUILD $(TOOLBOX)
+	-e IMAGE -e SKIP_BUILD -e CI $(TOOLBOX)
 endif
 
 .PHONY: toolbox lint unit functional test clean
@@ -36,14 +37,20 @@ lint: toolbox
 unit: toolbox
 	$(RUN) bats tests/unit
 
+# with-ntfs3.sh offers to load the driver the NTFS test needs, if this machine
+# doesn't load it by itself.
 functional: toolbox
-	$(RUN_PRIV) bats tests/functional
+	scripts/with-ntfs3.sh $(RUN_PRIV) bats tests/functional
 
 test: lint unit functional
 
 # Functional tests run as root; remove anything an interrupted run left behind.
 clean: toolbox
 	-docker rm -f nfs-ganesha-functional > /dev/null 2>&1
+	-docker rm -f nfs-ganesha-functional-src > /dev/null 2>&1
+	-docker volume rm nfs-ganesha-functional-drive nfs-ganesha-functional-nfs > /dev/null 2>&1
+	-[ ! -f .test-work/drive.dev ] || docker run --rm --privileged -v /dev:/dev $(TOOLBOX) \
+		losetup -d "$$(cat .test-work/drive.dev)"
 	$(RUN_PRIV) rm -rf .test-work .test-logs
 	-$(RUN_PRIV) sh -c '[ -d /sys/kernel/security/apparmor ] || mount -t securityfs securityfs /sys/kernel/security; \
 		printf nfs_ganesha_test > /sys/kernel/security/apparmor/.remove' 2>/dev/null

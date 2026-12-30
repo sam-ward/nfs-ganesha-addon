@@ -1,0 +1,44 @@
+From: nfs-ganesha-addon
+Subject: [PATCH] FSAL_VFS: treat a filesystem without ACL support as having no ACL
+
+Not an upstream commit: written for this app (D27 in its v2.0.0 plan) and
+not yet submitted upstream. Drop it once upstream fixes this.
+
+Built with ENABLE_VFS_POSIX_ACL (as Debian builds it), vfs_sub_getattrs()
+reads each object's POSIX ACL with acl_get_fd(). On a filesystem without
+ACL support (vfat, ntfs3 mounted without "acl", ...) that fails with
+ENOTSUP, and the whole GETATTR then fails: Linux clients show
+NFS4ERR_NOTSUPP as "Unknown error 524" for every file and directory.
+
+Such a filesystem has no ACL to report, and the mode bits already
+describe the permissions, so return the attributes without one, as the
+function already does for objects it can't read an ACL from (fd == -1).
+---
+ src/FSAL/FSAL_VFS/vfs/attrs.c | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/src/FSAL/FSAL_VFS/vfs/attrs.c b/src/FSAL/FSAL_VFS/vfs/attrs.c
+--- a/src/FSAL/FSAL_VFS/vfs/attrs.c
++++ b/src/FSAL/FSAL_VFS/vfs/attrs.c
+@@ -274,6 +274,12 @@
+
+ 	e_acl = acl_get_fd(fd);
+ 	if (e_acl == (acl_t)NULL) {
++		/* A filesystem without ACL support (vfat, ntfs3 without
++		 * the acl option, ...) has no ACL to report: the mode bits
++		 * already describe the permissions.
++		 */
++		if (errno == ENOTSUP || errno == EOPNOTSUPP)
++			goto out;
+ 		status = fsalstat(posix2fsal_error(errno), errno);
+ 		goto out;
+ 	}
+@@ -288,6 +294,8 @@
+ 	if (is_dir) {
+ 		i_acl = acl_get_fd_np(fd, ACL_TYPE_DEFAULT);
+ 		if (i_acl == (acl_t)NULL) {
++			if (errno == ENOTSUP || errno == EOPNOTSUPP)
++				goto out;
+ 			status = fsalstat(posix2fsal_error(errno), errno);
+ 			goto out;
+ 		}

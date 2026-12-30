@@ -37,6 +37,10 @@ Open an issue with:
   profile. Only Docker and make are needed on the host (the tools run in the
   tests/toolbox image); port 2049 must be free, and the host's kernel must
   have AppArmor enabled.
+- The NTFS test needs the kernel's `ntfs3` driver. Where the system doesn't load
+  it by itself (Linux Mint blacklists it), `make functional` asks whether to load
+  it for the run, using `sudo`, and unloads it afterwards. If you say no, that
+  test is skipped.
 - CI runs the same targets on every PR (amd64 and aarch64).
 - Before a release, the maintainer runs `tests/MANUAL-HAOS-CHECKLIST.md` on a
   Home Assistant OS VM (`tests/haos/haos-vm.sh`, which needs `/dev/kvm`).

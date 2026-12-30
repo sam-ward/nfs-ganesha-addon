@@ -139,9 +139,10 @@ GANESHA_PID=$!
 # Ganesha carries on without an export it can't create (for example a folder
 # on an unsupported filesystem), which clients only see as "No such file or
 # directory". Once it is up, ask it over D-Bus which exports exist, and name
-# any folder that is missing.
+# any folder that is missing. Also confirm each drive mounted inside a folder
+# (ids from 100, see gen-config.sh), other than the read-only placeholders.
 check_exports() {
-    local reply="" have id pseudo
+    local reply="" have id path pseudo
     for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
         reply=$(dbus-send --system --print-reply --dest=org.ganesha.nfsd \
             /org/ganesha/nfsd/ExportMgr org.ganesha.nfsd.exportmgr.ShowExports 2>/dev/null) && break
@@ -154,9 +155,13 @@ check_exports() {
     fi
     # Export ids Ganesha reports, and each export's id and path in ganesha.conf.
     have=" $(sed -n 's/^ *uint16 \([0-9]*\)$/\1/p' <<< "$reply" | tr '\n' ' ')"
-    while read -r id pseudo; do
-        [[ "$have" == *" $id "* ]] || echo "[ERROR] $pseudo is NOT being shared: NFS-Ganesha could not export it (see its CRIT lines above)"
-    done < <(sed -n 's/^    Export_Id = \([0-9]*\);$/\1/p; s/^    Pseudo = "\(.*\)";$/\1/p' "$CONF" | paste -d' ' - -)
+    while IFS=$'\t' read -r id path pseudo; do
+        if [[ "$have" != *" $id "* ]]; then
+            echo "[ERROR] $pseudo is NOT being shared: NFS-Ganesha could not export it (see its CRIT lines above)"
+        elif [ "$id" -ge 100 ] && [[ "$path" != /data/nfs-placeholders/* ]]; then
+            echo "[NFS] Now shared: $pseudo (confirmed by NFS-Ganesha, export id $id)"
+        fi
+    done < <(sed -n 's/^    Export_Id = \([0-9]*\);$/\1/p; s/^    Path = "\(.*\)";$/\1/p; s/^    Pseudo = "\(.*\)";$/\1/p' "$CONF" | paste - - -)
 }
 check_exports &
 

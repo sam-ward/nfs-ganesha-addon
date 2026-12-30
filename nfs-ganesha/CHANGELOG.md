@@ -1,5 +1,24 @@
 # Changelog
 
+## [2.1.0] - YYYY-MM-DD
+
+This release introduces a workaround that allows USB drives and other filesystems mounted inside a shared folder to be shared as well. **This is experimental:** please report any problems, with the app's log.
+
+**Updating from 1.2.x? Read the breaking changes under 2.0.0 below first.** If you never saved the app's options, fewer folders are shared after the update, and only with Home Assistant's own network.
+
+### Check before updating
+ - **Clients may be able to reach more of your files.** Any client allowed in `authorized_ips` can now read, change and delete files on the drives mounted inside your shared folders. If you don't want a drive shared, mount it somewhere else or stop sharing the folder it's in.
+ - **If you only share the folder holding the drive** (where it already worked), remount it on your clients after updating.
+
+### Fixes
+ - **Drives mounted inside a shared folder are shared.** When other folders were also shared, a drive mounted inside one of them (for example under `/media`) could show up as an empty folder. Files written to it ended up hidden under the drive, invisible from Home Assistant. The app now shares each drive when it starts, and clients reach it through the folder as before. Restart the app after connecting a drive. Thanks to pagin on the Home Assistant Community forum for reporting it.
+ - **FAT32 and NTFS drives work.** NFS-Ganesha failed every request on them with "Unknown error 524", because they have no ACL support. NTFS drives need to be mounted with the kernel's `ntfs3` driver, which Home Assistant OS includes; ones mounted with `ntfs-3g` can't be shared.
+ - **Drives that can't be shared now say so.** exFAT drives, network storage and some other filesystems can't be shared over NFS. The app leaves them out and gives the reason in its log. Clients see a read-only folder with a file that explains why or, in some setups, get an error. See "Drives and network storage inside a shared folder" in the Documentation tab.
+
+### Under the hood
+ - The log now lists every drive and other filesystem found inside Home Assistant's folders, and whether each one was shared or why not. "A drive is missing or empty" in the Documentation tab explains the messages.
+ - nfs-ganesha now also carries one fix of our own, not (yet) from upstream: on a filesystem without ACL support, such as FAT32 or NTFS, it reports files without an ACL instead of failing the request. The other patches are still upstream commits.
+
 ## [2.0.2] - 2026-12-29
 
 This release fixes two security bugs in NFS-Ganesha. One can be reached by any device that can connect to the NFS port, even if it isn't in `authorized_ips`, so everyone should update.

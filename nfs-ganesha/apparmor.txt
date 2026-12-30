@@ -32,6 +32,8 @@ profile nfs_ganesha flags=(attach_disconnected,mediate_deleted) {
 
   # Options, generated config, scratch files
   /data/** r,
+  # gen-config.sh's read-only placeholders over nested mounts NFS can't share
+  /data/nfs-placeholders/{,**} rw,
   /tmp/** rw,
   /etc/ganesha/{,**} rw,
   /run/{,**} rwk,
