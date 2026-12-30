@@ -738,7 +738,14 @@ check_drive() {
     MEDIA_MOUNT="-v $WORK/media:/media -v $DRIVE_VOLUME:/media/drive" start_addon "$AUTHORISED"
     docker cp "$WORK/drive-seed.txt" "$NAME:/media/drive/seed.txt"
     run docker logs "$NAME"
+    assert_output --regexp "\[NFS\] Found /media/drive: $1 filesystem on /dev/loop[0-9]+, read-write"
     assert_output --partial "[NFS] Exporting: /media/drive ($1 filesystem mounted inside /media)"
+    # Logged once Ganesha answers over D-Bus, which can be after the port opens.
+    for _ in $(seq 1 20); do
+        docker logs "$NAME" 2>&1 | grep -q "Now shared: /media/drive (confirmed" && break; sleep 1
+    done
+    run docker logs "$NAME"
+    assert_output --partial "[NFS] Now shared: /media/drive (confirmed by NFS-Ganesha"
     mount_export /media
     run cat "$MNT/drive/seed.txt"; assert_output "on the drive"
     [ ! -e "$MNT/drive/under.txt" ] || fail "the client sees the directory under the mount"
@@ -803,6 +810,7 @@ assert_placeholder() {
     assert_output --partial "[WARN] /media/sub is not being shared: it's a memory filesystem (tmpfs)"
     assert_output --partial "[NFS] Clients see a read-only folder at /media/sub that says so."
     refute_output --partial "NOT being shared"
+    refute_output --partial "Now shared: /media/sub"
     mount_export /media
     assert_placeholder sub "it's a memory filesystem (tmpfs)"
     # The rest of /media is still writable.

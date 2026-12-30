@@ -552,9 +552,12 @@ export_for() {
     # A bind of the data partition is just a directory of the /media export.
     [ -z "$(export_for /media/bound)" ]
     refute_output --partial '/mediaextra'
-    # backup isn't shared here, so neither is a drive inside it.
+    [[ "$stderr" == *"[NFS] /media/bound is on the same filesystem as the folder it's in"* ]]
+    # backup isn't shared here, so neither is a drive inside it; the log says so.
     refute_output --partial '/backup/usb'
-    [[ "$stderr" != *"/media/bound"* && "$stderr" != *"/backup/usb"* ]]
+    [[ "$stderr" == *"[NFS] Found /backup/usb: ext4 filesystem on /dev/sde1, read-write"* ]]
+    [[ "$stderr" == *"[NFS] /backup/usb is not being shared: 'backup' isn't in export_folders."* ]]
+    [[ "$stderr" != *"/mediaextra"* ]]
 }
 
 @test "nested mounts: a path Ganesha's config can't hold safely is skipped" {
@@ -596,7 +599,46 @@ export_for() {
     run --separate-stderr gen_json "$NESTED"
     assert_success
     assert_equal "$(grep -c '^EXPORT$' <<< "$output")" 3
+    [[ "$stderr" == *"[NFS] None found."* && "$stderr" != *"[WARN]"* ]]
     MOUNTS="$BATS_TEST_TMPDIR/missing" run --separate-stderr gen_json "$NESTED"
     assert_success
     assert_equal "$(grep -c '^EXPORT$' <<< "$output")" 3
+    [[ "$stderr" == *"[WARN] Couldn't read the list of mounted filesystems"* ]]
+}
+
+@test "nested mounts: the log names every filesystem found, then what was decided" {
+    MOUNTS="$BATS_TEST_DIRNAME/fixtures/mounts/haos.txt" run --separate-stderr gen_json "$NESTED"
+    assert_success
+    [[ "$stderr" == *$'[NFS] Found /media/MUSIC: ntfs3 filesystem on /dev/sda1, read-write\n[NFS] Exporting: /media/MUSIC ('* ]]
+    [[ "$stderr" == *$'[NFS] Found /media/nas: cifs filesystem on //nas.local/music, read-write\n[WARN] /media/nas is not being shared: '* ]]
+    [[ "$stderr" == *"[NFS] Found /media/My Drive: ext4 filesystem on /dev/sdb1"* ]]
+    # Shared under /config, though the app has it at /homeassistant.
+    [[ "$stderr" == *"[NFS] Found /config/www/cams: "* ]]
+    [[ "$stderr" != *"None found"* && "$stderr" != *"mount options"* ]]
+    # One line for each mount inside a Home Assistant folder in the fixture.
+    n=$(grep -cE '^[^ ]+ /(homeassistant|ssl|local_apps|app_configs|backup|share|media)/' "$BATS_TEST_DIRNAME/fixtures/mounts/haos.txt")
+    assert_equal "$(grep -c '^\[NFS\] Found ' <<< "$stderr")" "$n"
+}
+
+@test "nested mounts: a drive mounted read-only is shared, with a warning" {
+    printf '%s\n' '/dev/vda8 /media ext4 rw 0 0' '/dev/sda1 /media/usb ntfs3 ro,errors=remount-ro 0 0' \
+        '/dev/sdb1 /media/ok ext4 rw,errors=remount-ro 0 0' > "$BATS_TEST_TMPDIR/mounts.txt"
+    MOUNTS="$BATS_TEST_TMPDIR/mounts.txt" run --separate-stderr gen_json "$NESTED"
+    assert_success
+    [ -n "$(export_for /media/usb)" ] || fail "no export for /media/usb"
+    [[ "$stderr" == *"[NFS] Found /media/usb: ntfs3 filesystem on /dev/sda1, read-only"* ]]
+    [[ "$stderr" == *"[WARN] /media/usb is mounted read-only in Home Assistant"* ]]
+    [[ "$stderr" != *"/media/ok is mounted read-only"* ]]
+}
+
+@test "nested mounts: DEBUG adds mount options, but never a network login" {
+    printf '%s\n' '/dev/vda8 /media ext4 rw 0 0' '/dev/sda1 /media/usb vfat rw,fmask=0022 0 0' \
+        '//nas/music /media/nas cifs rw,username=alice,domain=home 0 0' \
+        'alice@nas:/films /media/films fuse.sshfs rw,user_id=0 0 0' > "$BATS_TEST_TMPDIR/mounts.txt"
+    MOUNTS="$BATS_TEST_TMPDIR/mounts.txt" run --separate-stderr gen_json \
+        '{"authorized_ips":["192.168.1.0/24"],"export_folders":["media"],"log_level":"DEBUG"}'
+    assert_success
+    [[ "$stderr" == *"[NFS] Found /media/usb: vfat filesystem on /dev/sda1, read-write, mount options rw,fmask=0022"* ]]
+    [[ "$stderr" == *"[NFS] Found /media/films: fuse.sshfs filesystem on nas:/films, read-write"* ]]
+    [[ "$stderr" != *alice* ]] || fail "the log shows a user name"
 }

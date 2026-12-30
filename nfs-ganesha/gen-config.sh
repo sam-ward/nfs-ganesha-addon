@@ -292,11 +292,16 @@ fi
 # The mount table, by mount point (still escaped, \040 for a space). The last
 # mount at a path wins, as it hides the others. Plain bash throughout: the
 # AppArmor profile lets this script run only the few tools it needs.
-declare -A MSRC=() MFS=()
-if [ -r "$MOUNTS" ]; then
-    while read -r src mp fs _; do
-        MSRC[$mp]=$src; MFS[$mp]=$fs
-    done < "$MOUNTS"
+#
+# Every filesystem found is logged, then what was decided about it, so a user's
+# log shows why a drive is or isn't shared. run.sh logs the outcome once
+# Ganesha is up.
+echo "[NFS] Looking for drives and other filesystems mounted inside Home Assistant's folders (experimental)..." >&2
+declare -A MSRC=() MFS=() MOPT=()
+if ! { while read -r src mp fs opts _; do
+        MSRC[$mp]=$src; MFS[$mp]=$fs; MOPT[$mp]=$opts
+    done < "$MOUNTS"; } 2>/dev/null; then
+    echo "[WARN] Couldn't read the list of mounted filesystems ($MOUNTS), so drives mounted inside the shared folders may show up empty." >&2
 fi
 
 # Prints the mount point of the filesystem $1 is on: the longest one above it.
@@ -306,17 +311,14 @@ mount_of() {
     echo "${p:-/}"
 }
 
-# Prints "<mountpoint> <fstype>" for each mount inside $1 that is a different
-# filesystem from the one it is mounted on (a bind of the same one is just a
-# directory), sorted so export ids don't depend on mount order.
+# Prints "<mountpoint> <fstype> <new|same>" for each mount inside $1, sorted so
+# export ids don't depend on mount order. "same" is a bind of the filesystem it
+# is mounted on: just a directory, which needs no export.
 nested_mounts() {
-    local m p i j
+    local m p i j kind
     local found=()
     for m in "${!MSRC[@]}"; do
-        [[ "$m" == "$1"/* ]] || continue
-        p=$(mount_of "${m%/*}")
-        [ "${MSRC[$p]:-}" = "${MSRC[$m]}" ] && [ "${MFS[$p]:-}" = "${MFS[$m]}" ] && continue
-        found+=("$m")
+        [[ "$m" != "$1"/* ]] || found+=("$m")
     done
     for ((i = 1; i < ${#found[@]}; i++)); do
         m=${found[i]}
@@ -326,7 +328,27 @@ nested_mounts() {
         done
         found[j + 1]=$m
     done
-    for m in "${found[@]}"; do echo "$m ${MFS[$m]}"; done
+    for m in "${found[@]}"; do
+        p=$(mount_of "${m%/*}")
+        kind=new
+        [ "${MSRC[$p]:-}|${MFS[$p]:-}" != "${MSRC[$m]}|${MFS[$m]}" ] || kind=same
+        echo "$m ${MFS[$m]} $kind"
+    done
+}
+
+# Logs a filesystem found: what it is, what it's on, and whether it's writable.
+# DEBUG levels add its mount options. Neither may reveal a login: network
+# storage options can hold a user name, and a source can be user@server:path.
+FOUND=0
+log_found() {  # <mount point, as in the mount table> <pseudo>
+    local src=${MSRC[$1]//\\040/ } fs=${MFS[$1]} mode=read-write opts=""
+    [[ ",${MOPT[$1]}," != *,ro,* ]] || mode=read-only
+    case "$LOG_LEVEL/$fs" in
+        */nfs|*/nfs4|*/cifs|*/smb3|*/fuse|*/fuse.*) ;;
+        DEBUG/*|MID_DEBUG/*|FULL_DEBUG/*) opts=", mount options ${MOPT[$1]}" ;;
+    esac
+    echo "[NFS] Found $2: $fs filesystem on ${src##*@}, $mode$opts" >&2
+    FOUND=$((FOUND + 1))
 }
 
 # Export ids for nested mounts come from the path (they are in clients' file
@@ -385,8 +407,15 @@ for FOLDER in $EXPORTED; do
     SHADOWED=no
     [[ "$SEEN_FS" != *" $FS_KEY "* ]] || SHADOWED=yes
     SEEN_FS+="$FS_KEY "
-    while read -r MP FSTYPE; do
+    while read -r MP FSTYPE KIND; do
         [ -n "$MP" ] || continue
+        MODE=${MOPT[$MP]}
+        SHOWN=${MP//\\040/ }
+        log_found "$MP" "/$FOLDER${SHOWN#"$DIR"}"
+        if [ "$KIND" = same ]; then
+            echo "[NFS] /$FOLDER${SHOWN#"$DIR"} is on the same filesystem as the folder it's in, so it needs no export of its own." >&2
+            continue
+        fi
         # The mount table escapes spaces as \040. Anything else escaped (tab,
         # newline, backslash) or a double quote could break ganesha.conf.
         MP=${MP//\\040/ }
@@ -408,9 +437,25 @@ for FOLDER in $EXPORTED; do
                 echo "[NFS] Exporting: $PSEUDO ($FSTYPE filesystem mounted inside /$FOLDER)" >&2
                 nested_id "$PSEUDO"
                 export_block "$NESTED_ID" "$MP" "$PSEUDO"
+                [[ ",$MODE," != *,ro,* ]] ||
+                    echo "[WARN] $PSEUDO is mounted read-only in Home Assistant, so clients can read it but not write to it." >&2
                 continue ;;
         esac
         echo "[WARN] $PSEUDO is not being shared: $WHY.${ADVICE:+ $ADVICE}" >&2
         [ "$SHADOWED" = no ] || placeholder "$PSEUDO" "$WHY"
     done < <(nested_mounts "$DIR")
 done
+
+# Folders that aren't selected share nothing, but say what's in them: "my drive
+# is missing" may only mean its folder isn't in export_folders.
+for FOLDER in config ssl local_apps app_configs backup share media; do
+    [[ "$EXPORTED" != *" $FOLDER "* ]] || continue
+    DIR=${FOLDER_PATH[$FOLDER]}
+    while read -r MP FSTYPE KIND; do
+        [ "$KIND" = new ] || continue
+        SHOWN=${MP//\\040/ }
+        log_found "$MP" "/$FOLDER${SHOWN#"$DIR"}"
+        echo "[NFS] /$FOLDER${SHOWN#"$DIR"} is not being shared: '$FOLDER' isn't in export_folders." >&2
+    done < <(nested_mounts "$DIR")
+done
+[ "$FOUND" -gt 0 ] || echo "[NFS] None found. If you expected a drive here, check that it's mounted, then restart the app." >&2

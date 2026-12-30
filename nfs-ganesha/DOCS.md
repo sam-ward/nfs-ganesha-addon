@@ -129,7 +129,7 @@ export_folders:
 
 #### Drives and network storage inside a shared folder
 
-A drive mounted inside a shared folder, for example a USB drive mounted under `/media`, is shared along with the folder: clients see it at the same path (`/media/<drive>`) through their `/media` mount. The app looks for these drives when it starts, so **restart the app after connecting a drive**. The log lists each one it shares (`[NFS] Exporting: /media/<drive> (ext4 filesystem mounted inside /media)`).
+A drive mounted inside a shared folder, for example a USB drive mounted under `/media`, is shared along with the folder: clients see it at the same path (`/media/<drive>`) through their `/media` mount. The app looks for these drives when it starts, so **restart the app after connecting a drive**. The log lists each one it finds and what it did with it.
 
 Some filesystems can't be shared over NFS:
 - **exFAT drives.** Linux can't share exFAT over NFS. Reformat the drive as ext4 to share it.
@@ -152,10 +152,10 @@ How much the app and the NFS server log. Leave it at `WARN` unless you're troubl
 
 | Level | What you see in the app's log |
 |---|---|
-| Every level | The app version, the NFS-Ganesha version, the log level, the authorized IPs and each exported folder. Include these lines when you ask for help. |
+| Every level | The app version, the NFS-Ganesha version, the log level, the authorized IPs, each exported folder, and each drive or other filesystem found inside Home Assistant's folders. Include these lines when you ask for help. |
 | `NULL` to `WARN` | NFS-Ganesha's warnings and errors. A few noisy Ganesha components (`TIRPC`, `NFS_CB`, `INIT`, `DISPATCH`) only log fatal errors, as in earlier versions, and Ganesha's messages about log-level changes are hidden. |
 | `EVENT` and above | Nothing is muted or hidden: every Ganesha component logs at the chosen level. |
-| `DEBUG`, `MID_DEBUG`, `FULL_DEBUG` | Also prints the full generated `ganesha.conf` before the server starts. It contains your authorized IPs and folder names. |
+| `DEBUG`, `MID_DEBUG`, `FULL_DEBUG` | Also prints the full generated `ganesha.conf` before the server starts. It contains your authorized IPs and folder names. Drives found inside the folders are listed with their mount options. |
 
 For what each level means inside NFS-Ganesha, see the [NFS-Ganesha logging documentation](https://github.com/nfs-ganesha/nfs-ganesha/blob/next/src/doc/man/ganesha-log-config.rst).
 
@@ -250,6 +250,21 @@ Windows' built-in NFS client ("Services for NFS") only supports NFSv3, and this 
    - Settings → Apps → NFS Server (Ganesha) → Logs
    - Look for errors or warnings
    - For more detail, set `log_level` to `DEBUG`, restart the app and try again
+
+### A drive is missing or empty
+
+This is about a drive mounted inside a shared folder, such as `/media/<drive>`. The app looks for drives each time it starts, so restart it first, then look for the drive in the app's log:
+
+| In the log | What it means |
+|---|---|
+| `Found /media/<drive>: ...` | The app sees the drive. The next line says what it did with it. |
+| `Now shared: /media/<drive> (confirmed by NFS-Ganesha, ...)` | It's shared. If a client still sees an empty folder, unmount the share on the client and mount it again. |
+| `/media/<drive> is not being shared: ...` | It can't be shared, or its folder isn't in `export_folders`. The line gives the reason. |
+| `/media/<drive> is NOT being shared: NFS-Ganesha could not export it` | NFS-Ganesha refused it. The `CRIT` lines above say why. |
+| `/media/<drive> is mounted read-only in Home Assistant` | Clients can read the drive but not write to it. Check the drive for errors, or whether it's write-protected. |
+| No line for the drive | It wasn't mounted inside one of Home Assistant's folders when the app started. |
+
+To report a problem, set `log_level` to `DEBUG`, restart the app, try again, and send the whole log with what you see on the client. Say what kind of drive it is and how it's mounted in Home Assistant. The log includes your IP addresses, folder and drive names, and the addresses of any network storage, so check it before posting it publicly.
 
 ### The app stopped unexpectedly
 
