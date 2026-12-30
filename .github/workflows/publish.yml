@@ -137,7 +137,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - if: needs.prepare.outputs.push == 'true'
-        uses: sigstore/cosign-installer@v4.1.2
+        uses: sigstore/cosign-installer@v4.1.4
 
       - name: Push the tested image and sign it with cosign
         if: needs.prepare.outputs.push == 'true'
